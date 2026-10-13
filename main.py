@@ -176,6 +176,11 @@ def deny(area, required_setting):
         f"Access denied to {request.path} for user '{request_username() or 'unknown'}' "
         f"(needs one of {allowed}, has {request_groups()})"
     )
+    # The new UI fetches /api/* and has to read the reason, not an HTML page.
+    if request.path.startswith('/api/'):
+        return {"success": False, "error": "forbidden", "area": area,
+                "allowed_groups": allowed, "user_groups": request_groups() or [],
+                "username": request_username()}, 403
     return render_template('forbidden.html', area=area, allowed_groups=allowed,
                            user_groups=request_groups() or [],
                            username=request_username()), 403
@@ -215,53 +220,48 @@ def enforce_general_access():
     return None
 
 
-@app.context_processor
-def inject_access_flags():
-    """So templates can hide controls the user cannot use. Cosmetic only - every
-    protected route checks for itself."""
+def access_flags():
+    """Which areas the current user may use. Shared by the Jinja templates and
+    /api/session; cosmetic only - every protected route checks for itself."""
     return {
         'can_join_logs': has_access(getattr(cfg, 'JOIN_LOGS_GROUP', '')),
         'can_settings': has_access(getattr(cfg, 'SETTINGS_GROUP', '')),
         'can_bot_control': has_access(getattr(cfg, 'BOT_CONTROL_GROUP', '')),
         'can_recordings': has_access(getattr(cfg, 'RECORDINGS_GROUP', '')),
-        'auth_username': request_username(),
     }
+
+
+@app.context_processor
+def inject_access_flags():
+    """So templates can hide controls the user cannot use."""
+    return {**access_flags(), 'auth_username': request_username()}
+
+
+def format_uptime():
+    uptime_seconds = int(time.time() - BOT_START_TIME)
+    if uptime_seconds < 60:
+        return f"{uptime_seconds}s"
+    if uptime_seconds < 3600:
+        return f"{uptime_seconds // 60}m"
+    if uptime_seconds < 86400:
+        return f"{uptime_seconds // 3600}h"
+    return f"{uptime_seconds // 86400}d"
 
 @app.route("/")
 def home():
-    # Calculate uptime
-    uptime_seconds = int(time.time() - BOT_START_TIME)
-    
-    # Convert to human readable format
-    if uptime_seconds < 60:
-        uptime_str = f"{uptime_seconds}s"
-    elif uptime_seconds < 3600:
-        minutes = uptime_seconds // 60
-        uptime_str = f"{minutes}m"
-    elif uptime_seconds < 86400:
-        hours = uptime_seconds // 3600
-        uptime_str = f"{hours}h"
-    else:
-        days = uptime_seconds // 86400
-        uptime_str = f"{days}d"
-    
-    # Get dynamic status data
-    status_data = get_status_data()
-    
     return render_template('home.html',
                          app_testing_mode=TESTING,
                          bot_version=BOT_VERSION,
                          pycord_version=discord.__version__,
-                         uptime=uptime_str,
-                         status_data=status_data)
+                         uptime=format_uptime(),
+                         status_data=get_status_data())
 
 # Filtering happens in the browser, so the whole log is shipped to the page.
 # This caps how much, to keep the payload sane as the table grows.
 MAX_LOG_ROWS = 25000
 
-@app.route('/view_join_logs')
-@require_group('JOIN_LOGS_GROUP', 'Join Logs')
-def view_join_logs_page():
+def fetch_join_logs():
+    """Newest MAX_LOG_ROWS voice events, shared by /view_join_logs and /api/logs."""
     conn = None
     logs = []
     truncated = False
@@ -320,14 +320,19 @@ def view_join_logs_page():
     finally:
         if conn:
             conn.close()
-            logger.info("Database connection closed for /view_join_logs.")
+            logger.info("Database connection closed after fetching join logs.")
 
-    return render_template('view_logs.html', logs=logs, total_rows=total_rows,
-                           truncated=truncated, max_rows=MAX_LOG_ROWS, error=error)
+    return {'logs': logs, 'total_rows': total_rows, 'truncated': truncated,
+            'max_rows': MAX_LOG_ROWS, 'error': error}
 
-@app.route('/statistics')
-def statistics_page():
-    import config_loader as cfg
+@app.route('/view_join_logs')
+@require_group('JOIN_LOGS_GROUP', 'Join Logs')
+def view_join_logs_page():
+    return render_template('view_logs.html', **fetch_join_logs())
+
+def build_statistics():
+    """Statistics for the period in the query string, shared by /statistics and
+    /api/statistics. Returns (stats, error)."""
     import voice_stats
 
     period = request.args.get('period', voice_stats.DEFAULT_PERIOD)
@@ -349,15 +354,16 @@ def statistics_page():
     except Exception as e:
         error = str(e)
         logger.error(f"Failed to build voice statistics: {e}", exc_info=True)
+    return stats, error
 
+@app.route('/statistics')
+def statistics_page():
+    stats, error = build_statistics()
     return render_template('statistics.html', stats=stats, error=error)
 
-@app.route('/garmin_recordings')
-@require_group('RECORDINGS_GROUP', 'Garmin Recordings')
-def garmin_recordings_page():
-    import os
-    from pathlib import Path
-    
+def list_recording_groups():
+    """MP3s in the Garmin output dir, grouped per recording session (mixed track
+    plus per-user tracks). Shared by /garmin_recordings and /api/recordings."""
     recordings = []
     # Use absolute path to ensure directory is found regardless of working directory
     output_dir = Path(GARMIN_OUTPUT_DIR)
@@ -426,7 +432,12 @@ def garmin_recordings_page():
     else:
         logger.warning(f"Garmin output directory does not exist: {output_dir}")
     
-    return render_template('garmin_recordings.html', recordings=recordings)
+    return recordings
+
+@app.route('/garmin_recordings')
+@require_group('RECORDINGS_GROUP', 'Garmin Recordings')
+def garmin_recordings_page():
+    return render_template('garmin_recordings.html', recordings=list_recording_groups())
 
 @app.route('/download_recording/<filename>')
 @require_group('RECORDINGS_GROUP', 'Garmin Recordings')
@@ -445,194 +456,134 @@ def download_recording(filename):
         logger.warning(f"Recording file not found: {file_path}")
         return "File not found", 404
 
-@app.route('/settings', methods=['GET', 'POST'])
-@require_group('SETTINGS_GROUP', 'Bot Settings')
-def settings_route():
-    message = None
-    error = None
+def apply_settings(values):
+    """Persist a full set of settings and reload them.
 
-    # Feedback after /restart_bot redirected back here.
-    restart_state = request.args.get('restart')
-    if restart_state == 'started':
-        message = "🔄 Restart initiated — the bot is shutting down and will come back up shortly."
-    elif restart_state == 'failed':
-        error = "Restart failed: the bot's event loop was not available. Check the logs."
+    values is anything with .get() - request.form for the old page, the JSON body
+    for /api/settings. Keys are the lowercase form field names. Every field is
+    written, as the settings page always did, so a missing key falls back to its
+    default rather than keeping the previous value. Raises on failure.
+    """
+    def get(key, default):
+        value = values.get(key)
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return str(value).lower()
+        return str(value)
 
-    if request.method == 'POST':
-        logger.info("Settings page: POST request received.")
-        try:
-            # Handle APP_TESTING_MODE
-            app_testing_mode_str = request.form.get('app_testing_mode')
-            if app_testing_mode_str in ['true', 'false']:
-                save_setting(DB_KEY_APP_TESTING_MODE, app_testing_mode_str)
-                logger.info(f"Saved {DB_KEY_APP_TESTING_MODE}: {app_testing_mode_str}")
+    # Handle APP_TESTING_MODE
+    app_testing_mode_str = get('app_testing_mode', None)
+    if app_testing_mode_str in ['true', 'false']:
+        save_setting(DB_KEY_APP_TESTING_MODE, app_testing_mode_str)
+        logger.info(f"Saved {DB_KEY_APP_TESTING_MODE}: {app_testing_mode_str}")
 
-            # Handle HIDDEN_CHANNELS
-            hidden_channels_str = request.form.get('hidden_channels', '')
-            save_setting(DB_KEY_HIDDEN_CHANNELS, hidden_channels_str)
-            logger.info(f"Saved {DB_KEY_HIDDEN_CHANNELS}: {hidden_channels_str}")
+    # Handle HIDDEN_CHANNELS
+    hidden_channels_str = get('hidden_channels', '')
+    save_setting(DB_KEY_HIDDEN_CHANNELS, hidden_channels_str)
+    logger.info(f"Saved {DB_KEY_HIDDEN_CHANNELS}: {hidden_channels_str}")
 
-            # Handle JOIN_LOGS_ID
-            join_logs_id_str = request.form.get('join_logs_id', '')
-            save_setting(DB_KEY_JOIN_LOGS_ID, join_logs_id_str if join_logs_id_str else "None")
-            logger.info(f"Saved {DB_KEY_JOIN_LOGS_ID}: {join_logs_id_str}")
-            
-            # Handle BOT_LOGS_ID
-            bot_logs_id_str = request.form.get('bot_logs_id', '')
-            save_setting(DB_KEY_BOT_LOGS_ID, bot_logs_id_str if bot_logs_id_str else "None")
-            logger.info(f"Saved {DB_KEY_BOT_LOGS_ID}: {bot_logs_id_str}")
+    # Channel IDs - an empty field is stored as "None"
+    for form_field, db_key in (('join_logs_id', DB_KEY_JOIN_LOGS_ID),
+                               ('bot_logs_id', DB_KEY_BOT_LOGS_ID),
+                               ('techsupport_channel_id', DB_KEY_TECHSUPPORT_CHANNEL_ID),
+                               ('testing_channel_id', DB_KEY_TESTING_CHANNEL_ID),
+                               ('afk_channel_id', DB_KEY_AFK_CHANNEL_ID)):
+        channel_id_str = get(form_field, '')
+        save_setting(db_key, channel_id_str if channel_id_str else "None")
+        logger.info(f"Saved {db_key}: {channel_id_str}")
 
-            # Handle TECHSUPPORT_CHANNEL_ID
-            techsupport_channel_id_str = request.form.get('techsupport_channel_id', '')
-            save_setting(DB_KEY_TECHSUPPORT_CHANNEL_ID, techsupport_channel_id_str if techsupport_channel_id_str else "None")
-            logger.info(f"Saved {DB_KEY_TECHSUPPORT_CHANNEL_ID}: {techsupport_channel_id_str}")
+    # Handle access control groups (empty value = area not restricted)
+    for form_field, db_key in (('access_group', DB_KEY_ACCESS_GROUP),
+                               ('join_logs_group', DB_KEY_JOIN_LOGS_GROUP),
+                               ('settings_group', DB_KEY_SETTINGS_GROUP),
+                               ('bot_control_group', DB_KEY_BOT_CONTROL_GROUP),
+                               ('recordings_group', DB_KEY_RECORDINGS_GROUP)):
+        group_value = get(form_field, '').strip()
+        save_setting(db_key, group_value)
+        logger.info(f"Saved {db_key}: '{group_value}'")
 
-            # Handle TESTING_CHANNEL_ID
-            testing_channel_id_str = request.form.get('testing_channel_id', '')
-            save_setting(DB_KEY_TESTING_CHANNEL_ID, testing_channel_id_str if testing_channel_id_str else "None")
-            logger.info(f"Saved {DB_KEY_TESTING_CHANNEL_ID}: {testing_channel_id_str}")
+    # Plain values with their defaults
+    for form_field, db_key, default in (
+            ('purge_older_than_days', DB_KEY_PURGE_OLDER_THAN_DAYS, '7'),
+            ('join_message_timer_enabled', DB_KEY_JOIN_MESSAGE_TIMER_ENABLED, 'true'),
+            ('join_message_timer_minutes', DB_KEY_JOIN_MESSAGE_TIMER_MINUTES, '7'),
+            ('afk_timer_minutes', DB_KEY_AFK_TIMER_MINUTES, '10'),
+            # Garmin Recorder Settings
+            ('stt_enabled', DB_KEY_STT_ENABLED, 'true'),
+            ('stt_engine', DB_KEY_STT_ENGINE, 'google'),
+            ('vosk_model_path', DB_KEY_VOSK_MODEL_PATH, 'data/assets/models/vosk-model-small-de-0.15/'),
+            ('garmin_auto_join_enabled', DB_KEY_GARMIN_AUTO_JOIN_ENABLED, 'true'),
+            ('garmin_auto_join_channels', DB_KEY_GARMIN_AUTO_JOIN_CHANNELS, '1080202313211326584,571755941725208616,492036470681632778'),
+            ('garmin_record_seconds', DB_KEY_GARMIN_RECORD_SECONDS, '600'),
+            ('garmin_max_recording_duration', DB_KEY_GARMIN_MAX_RECORDING_DURATION, '3600'),
+            ('garmin_stt_output_enabled', DB_KEY_GARMIN_STT_OUTPUT_ENABLED, 'true'),
+            ('garmin_silence_compression_enabled', DB_KEY_GARMIN_SILENCE_COMPRESSION_ENABLED, 'true'),
+            ('temp_dave_fix', DB_KEY_TEMP_DAVE_FIX, 'false'),
+            # General Settings
+            ('log_level', DB_KEY_LOG_LEVEL, 'INFO'),
+            ('discord_log_level', DB_KEY_DISCORD_LOG_LEVEL, 'INFO'),
+            # Cleanup Settings
+            ('cleanup_aligned_recordings_hours', DB_KEY_CLEANUP_ALIGNED_RECORDINGS_HOURS, '48'),
+            ('cleanup_garmin_output_hours', DB_KEY_CLEANUP_GARMIN_OUTPUT_HOURS, '72')):
+        value = get(form_field, default)
+        save_setting(db_key, value)
+        logger.info(f"Saved {db_key}: {value}")
 
-            # Handle AFK_CHANNEL_ID
-            afk_channel_id_str = request.form.get('afk_channel_id', '')
-            save_setting(DB_KEY_AFK_CHANNEL_ID, afk_channel_id_str if afk_channel_id_str else "None")
-            logger.info(f"Saved {DB_KEY_AFK_CHANNEL_ID}: {afk_channel_id_str}")
+    # Reload settings into global scope
+    cfg.load_all_settings()
 
-            # Handle access control groups (empty value = area not restricted)
-            for form_field, db_key in (('access_group', DB_KEY_ACCESS_GROUP),
-                                       ('join_logs_group', DB_KEY_JOIN_LOGS_GROUP),
-                                       ('settings_group', DB_KEY_SETTINGS_GROUP),
-                                       ('bot_control_group', DB_KEY_BOT_CONTROL_GROUP),
-                                       ('recordings_group', DB_KEY_RECORDINGS_GROUP)):
-                group_value = request.form.get(form_field, '').strip()
-                save_setting(db_key, group_value)
-                logger.info(f"Saved {db_key}: '{group_value}'")
+    # Apply log levels immediately after reloading settings
+    cfg.apply_log_level()  # Apply general LOG_LEVEL
+    cfg.apply_discord_log_level()  # Apply Discord-specific log level
 
-            # Handle PURGE_OLDER_THAN_DAYS
-            purge_days_str = request.form.get('purge_older_than_days', '7')
-            save_setting(DB_KEY_PURGE_OLDER_THAN_DAYS, purge_days_str)
-            logger.info(f"Saved {DB_KEY_PURGE_OLDER_THAN_DAYS}: {purge_days_str}")
+    if cfg.TESTING:
+        logger.info(f"Settings - TESTING MODE ACTIVE: Redirecting logs to testing channel {cfg.TESTING_CHANNEL_ID}.")
+        cfg.enable_testing_mode()
+    else:
+        logger.info(f"Settings - TESTING MODE INACTIVE. JOIN_LOGS_ID: {cfg.ORIGINAL_JOIN_LOGS_ID}, BOT_LOGS_ID: {cfg.ORIGINAL_BOT_LOGS_ID}.")
 
-            # Handle JOIN_MESSAGE_TIMER_ENABLED
-            join_timer_enabled_str = request.form.get('join_message_timer_enabled', 'true')
-            save_setting(DB_KEY_JOIN_MESSAGE_TIMER_ENABLED, join_timer_enabled_str)
-            logger.info(f"Saved {DB_KEY_JOIN_MESSAGE_TIMER_ENABLED}: {join_timer_enabled_str}")
 
-            # Handle JOIN_MESSAGE_TIMER_MINUTES
-            join_timer_minutes_str = request.form.get('join_message_timer_minutes', '7')
-            save_setting(DB_KEY_JOIN_MESSAGE_TIMER_MINUTES, join_timer_minutes_str)
-            logger.info(f"Saved {DB_KEY_JOIN_MESSAGE_TIMER_MINUTES}: {join_timer_minutes_str}")
+SETTINGS_SAVED_MESSAGE = "Settings saved successfully. Note: Some changes may require a bot restart to take full effect."
 
-            # Handle AFK_TIMER_MINUTES
-            afk_timer_minutes_str = request.form.get('afk_timer_minutes', '10')
-            save_setting(DB_KEY_AFK_TIMER_MINUTES, afk_timer_minutes_str)
-            logger.info(f"Saved {DB_KEY_AFK_TIMER_MINUTES}: {afk_timer_minutes_str}")
 
-            # Handle Garmin Recorder Settings
-            save_setting(DB_KEY_STT_ENABLED, request.form.get('stt_enabled', 'true'))
-            save_setting(DB_KEY_STT_ENGINE, request.form.get('stt_engine', 'google'))
-            save_setting(DB_KEY_VOSK_MODEL_PATH, request.form.get('vosk_model_path', 'data/assets/models/vosk-model-small-de-0.15/'))
-            save_setting(DB_KEY_GARMIN_AUTO_JOIN_ENABLED, request.form.get('garmin_auto_join_enabled', 'true'))
-            save_setting(DB_KEY_GARMIN_AUTO_JOIN_CHANNELS, request.form.get('garmin_auto_join_channels', '1080202313211326584,571755941725208616,492036470681632778'))
-            save_setting(DB_KEY_GARMIN_RECORD_SECONDS, request.form.get('garmin_record_seconds', '600'))
-            save_setting(DB_KEY_GARMIN_MAX_RECORDING_DURATION, request.form.get('garmin_max_recording_duration', '3600'))
-            save_setting(DB_KEY_GARMIN_STT_OUTPUT_ENABLED, request.form.get('garmin_stt_output_enabled', 'true'))
-            save_setting(DB_KEY_GARMIN_SILENCE_COMPRESSION_ENABLED, request.form.get('garmin_silence_compression_enabled', 'true'))
-            save_setting(DB_KEY_TEMP_DAVE_FIX, request.form.get('temp_dave_fix', 'false'))
-
-            # Handle General Settings
-            save_setting(DB_KEY_LOG_LEVEL, request.form.get('log_level', 'INFO'))
-            save_setting(DB_KEY_DISCORD_LOG_LEVEL, request.form.get('discord_log_level', 'INFO'))
-            logger.info(f"Saved DISCORD_LOG_LEVEL: {request.form.get('discord_log_level', 'INFO')}")
-
-            # Handle Cleanup Settings
-            cleanup_aligned_hours = request.form.get('cleanup_aligned_recordings_hours', '48')
-            save_setting(DB_KEY_CLEANUP_ALIGNED_RECORDINGS_HOURS, cleanup_aligned_hours)
-            logger.info(f"Saved {DB_KEY_CLEANUP_ALIGNED_RECORDINGS_HOURS}: {cleanup_aligned_hours}")
-
-            cleanup_garmin_hours = request.form.get('cleanup_garmin_output_hours', '72')
-            save_setting(DB_KEY_CLEANUP_GARMIN_OUTPUT_HOURS, cleanup_garmin_hours)
-            logger.info(f"Saved {DB_KEY_CLEANUP_GARMIN_OUTPUT_HOURS}: {cleanup_garmin_hours}")
-
-            # Reload settings into global scope
-            cfg.load_all_settings()
-            
-            # Apply log levels immediately after reloading settings
-            cfg.apply_log_level()  # Apply general LOG_LEVEL
-            cfg.apply_discord_log_level()  # Apply Discord-specific log level
-            
-            if cfg.TESTING:
-                logger.info(f"Settings Route - TESTING MODE ACTIVE: Redirecting logs to testing channel {cfg.TESTING_CHANNEL_ID}.")
-                cfg.enable_testing_mode()
-            else:
-                logger.info(f"Settings Route - TESTING MODE INACTIVE. JOIN_LOGS_ID: {cfg.ORIGINAL_JOIN_LOGS_ID}, BOT_LOGS_ID: {cfg.ORIGINAL_BOT_LOGS_ID}.")
-
-            message = "Settings saved successfully. Note: Some changes may require a bot restart to take full effect."
-
-        except Exception as e:
-            logger.error(f"Error saving settings: {e}", exc_info=True)
-            error = f"Error saving settings: {e}"
-
-    # Scan for available Vosk models
+def find_vosk_models():
+    """Model directories under data/assets/models, each with a trailing slash."""
     vosk_models = []
     try:
-        import os
-        current_dir = os.getcwd()
-        logger.debug(f"Flask server working directory: {current_dir}")
-        
         # Try multiple approaches to find the models directory
         possible_paths = [
             Path(os.path.join(SCRIPT_DIR, "data", "assets", "models")),
             Path("data/assets/models"),
             Path(os.path.join(os.getcwd(), "data", "assets", "models"))
         ]
-        
-        vosk_model_dir = None
-        for path in possible_paths:
-            logger.debug(f"Trying path: {path.absolute()}")
-            if path.exists() and path.is_dir():
-                vosk_model_dir = path
-                logger.debug(f"Found vosk-model directory: {vosk_model_dir.absolute()}")
-                break
-        
+        vosk_model_dir = next((p for p in possible_paths if p.exists() and p.is_dir()), None)
         if not vosk_model_dir:
             logger.warning("data/assets/models directory not found in any of the expected locations")
-            logger.debug(f"SCRIPT_DIR: {SCRIPT_DIR}")
-            logger.debug(f"Current working directory: {os.getcwd()}")
             logger.debug(f"Tried paths: {[str(p.absolute()) for p in possible_paths]}")
-            return render_template('settings.html', current_settings=current_settings_display, message=message, error=error, vosk_models=[])
-        
-        if vosk_model_dir.exists() and vosk_model_dir.is_dir():
-            # Check if there are subdirectories (like vosk-model-de-0.21, vosk-model-en, etc.)
-            subdirs = [item for item in vosk_model_dir.iterdir() if item.is_dir()]
-            logger.debug(f"Found subdirectories: {[str(item) for item in subdirs]}")
-            
-            if subdirs:
-                # If there are subdirectories, use them
-                for item in subdirs:
-                    model_path = str(item) + "/"
-                    vosk_models.append(model_path)
-                    logger.debug(f"Added model path: {model_path}")
-            else:
-                # If no subdirectories, check if this is a direct model directory
-                # Look for typical Vosk model files
-                model_files = list(vosk_model_dir.glob("*.conf")) + list(vosk_model_dir.glob("am"))
-                logger.debug(f"Found model files: {[str(f) for f in model_files]}")
-                if model_files:
-                    # This appears to be a direct model directory
-                    model_path = str(vosk_model_dir) + "/"
-                    vosk_models.append(model_path)
-                    logger.debug(f"Added direct model path: {model_path}")
-            
-            vosk_models.sort()  # Sort alphabetically
-            logger.debug(f"Final sorted list: {vosk_models}")
-            logger.info(f"Found {len(vosk_models)} Vosk models: {vosk_models}")
+            return []
+
+        # Check if there are subdirectories (like vosk-model-de-0.21, vosk-model-en, etc.)
+        subdirs = [item for item in vosk_model_dir.iterdir() if item.is_dir()]
+        if subdirs:
+            vosk_models = [str(item) + "/" for item in subdirs]
         else:
-            logger.warning("data/assets/models directory not found")
+            # If no subdirectories, check if this is a direct model directory
+            model_files = list(vosk_model_dir.glob("*.conf")) + list(vosk_model_dir.glob("am"))
+            if model_files:
+                vosk_models.append(str(vosk_model_dir) + "/")
+        vosk_models.sort()
+        logger.info(f"Found {len(vosk_models)} Vosk models: {vosk_models}")
     except Exception as e:
         logger.error(f"Error scanning data/assets/models directory: {e}", exc_info=True)
+    return vosk_models
 
+
+def current_settings():
+    """Current values keyed like the settings page expects (uppercase). The
+    editable ones lower-case to their form field name."""
     current_settings_display = {}
-    
+
     token_env = os.environ.get('DISCORD_TOKEN', '')
     if token_env and len(token_env) > 8:
         current_settings_display['DISCORD_TOKEN_DISPLAY'] = f"{token_env[:4]}...{token_env[-4:]}"
@@ -659,7 +610,7 @@ def settings_route():
     current_settings_display['JOIN_MESSAGE_TIMER_ENABLED'] = str(cfg.JOIN_MESSAGE_TIMER_ENABLED).lower()
     current_settings_display['JOIN_MESSAGE_TIMER_MINUTES'] = str(cfg.JOIN_MESSAGE_TIMER_MINUTES)
     current_settings_display['AFK_TIMER_MINUTES'] = str(cfg.AFK_TIMER_MINUTES)
-    
+
     # Garmin Recorder Settings
     current_settings_display['STT_ENABLED'] = str(cfg.STT_ENABLED).lower()
     current_settings_display['STT_ENGINE'] = cfg.STT_ENGINE
@@ -679,13 +630,42 @@ def settings_route():
     # Cleanup Settings
     current_settings_display['CLEANUP_ALIGNED_RECORDINGS_HOURS'] = str(cfg.CLEANUP_ALIGNED_RECORDINGS_HOURS)
     current_settings_display['CLEANUP_GARMIN_OUTPUT_HOURS'] = str(cfg.CLEANUP_GARMIN_OUTPUT_HOURS)
+    return current_settings_display
 
-    return render_template('settings.html', current_settings=current_settings_display, message=message, error=error, vosk_models=vosk_models)
 
-@app.route('/restart_bot', methods=['POST'])
-@require_group('BOT_CONTROL_GROUP', 'Bot Restart')
-def restart_bot_route():
+# Keys of current_settings() that are not form fields and never get saved.
+READ_ONLY_SETTING_KEYS = {'DISCORD_TOKEN_DISPLAY', 'DETECTED_GROUPS', 'DETECTED_USER'}
+
+
+@app.route('/settings', methods=['GET', 'POST'])
+@require_group('SETTINGS_GROUP', 'Bot Settings')
+def settings_route():
+    message = None
+    error = None
+
+    # Feedback after /restart_bot redirected back here.
+    restart_state = request.args.get('restart')
+    if restart_state == 'started':
+        message = "🔄 Restart initiated — the bot is shutting down and will come back up shortly."
+    elif restart_state == 'failed':
+        error = "Restart failed: the bot's event loop was not available. Check the logs."
+
+    if request.method == 'POST':
+        logger.info("Settings page: POST request received.")
+        try:
+            apply_settings(request.form)
+            message = SETTINGS_SAVED_MESSAGE
+        except Exception as e:
+            logger.error(f"Error saving settings: {e}", exc_info=True)
+            error = f"Error saving settings: {e}"
+
+    return render_template('settings.html', current_settings=current_settings(),
+                           message=message, error=error, vosk_models=find_vosk_models())
+
+
+def schedule_restart():
     """Trigger a graceful shutdown; Docker's restart policy brings the bot back.
+    Returns whether the shutdown could be scheduled.
 
     Deliberately synchronous: Flask is installed without the 'async' extra and
     refuses to run async views, and nothing here needs awaiting anyway - Flask
@@ -695,15 +675,21 @@ def restart_bot_route():
 
     if not bot.loop or bot.loop.is_closed():
         logger.error("Bot event loop not available. Cannot schedule graceful_shutdown.")
-        return redirect(url_for('settings_route', restart='failed'))
+        return False
 
     try:
         asyncio.run_coroutine_threadsafe(graceful_shutdown(), bot.loop)
         logger.info("Scheduled graceful_shutdown on the bot's event loop.")
-        return redirect(url_for('settings_route', restart='started'))
+        return True
     except Exception as e:
         logger.error(f"Failed to schedule graceful_shutdown: {e}", exc_info=True)
-        return redirect(url_for('settings_route', restart='failed'))
+        return False
+
+@app.route('/restart_bot', methods=['POST'])
+@require_group('BOT_CONTROL_GROUP', 'Bot Restart')
+def restart_bot_route():
+    state = 'started' if schedule_restart() else 'failed'
+    return redirect(url_for('settings_route', restart=state))
 
 # Garmin Control API Routes
 def get_status_data():
@@ -1024,6 +1010,117 @@ def cleanup_stats_route():
     except Exception as e:
         logger.error(f"Error in cleanup_stats_route: {e}", exc_info=True)
         return {"success": False, "error": str(e)}
+
+# --------- JSON API for the new UI (/v2) ---------
+# Thin wrappers around the same helpers the Jinja pages use, so both UIs share
+# one implementation while the old one is still around. Garmin control and
+# cleanup already speak JSON and are used by the new UI as they are.
+
+@app.route('/api/session')
+def api_session():
+    """Who is looking, and what they may use - drives navigation in the new UI."""
+    return {
+        "success": True,
+        "username": request_username(),
+        "groups": request_groups(),
+        **access_flags(),
+        "bot_version": BOT_VERSION,
+        "pycord_version": discord.__version__,
+        "testing_mode": bool(cfg.TESTING),
+    }
+
+@app.route('/api/overview')
+def api_overview():
+    import math
+    try:
+        bot_ready = bot.is_ready()
+        latency = bot.latency if bot_ready else None
+    except Exception:
+        bot_ready, latency = False, None
+    return {
+        "success": True,
+        "status": get_status_data(),
+        "uptime": format_uptime(),
+        "bot_ready": bot_ready,
+        # latency is inf/nan until the first heartbeat, which JSON cannot encode
+        "latency_ms": round(latency * 1000) if latency is not None and math.isfinite(latency) else None,
+    }
+
+@app.route('/api/logs')
+@require_group('JOIN_LOGS_GROUP', 'Join Logs')
+def api_logs():
+    data = fetch_join_logs()
+    return {"success": data['error'] is None, **data}, 200 if data['error'] is None else 500
+
+@app.route('/api/statistics')
+def api_statistics():
+    stats, error = build_statistics()
+    if error:
+        return {"success": False, "error": error}, 500
+    return {"success": True, "stats": stats}
+
+@app.route('/api/recordings')
+@require_group('RECORDINGS_GROUP', 'Garmin Recordings')
+def api_recordings():
+    groups = list_recording_groups()
+    # The absolute server path is of no use to the browser.
+    for group in groups:
+        for recording in group['recordings']:
+            recording.pop('path', None)
+    return {"success": True, "groups": groups}
+
+def settings_payload():
+    current = current_settings()
+    return {
+        "success": True,
+        # Lowercase form field names, so the client can post them back unchanged.
+        "values": {key.lower(): value for key, value in current.items()
+                   if key not in READ_ONLY_SETTING_KEYS},
+        "token_display": current['DISCORD_TOKEN_DISPLAY'],
+        "detected_groups": current['DETECTED_GROUPS'],
+        "detected_user": current['DETECTED_USER'],
+        "vosk_models": find_vosk_models(),
+    }
+
+@app.route('/api/settings', methods=['GET', 'POST'])
+@require_group('SETTINGS_GROUP', 'Bot Settings')
+def api_settings():
+    if request.method == 'POST':
+        logger.info("Settings API: POST request received.")
+        try:
+            apply_settings(request.get_json(silent=True) or {})
+        except Exception as e:
+            logger.error(f"Error saving settings: {e}", exc_info=True)
+            return {"success": False, "error": f"Error saving settings: {e}"}, 500
+        return {**settings_payload(), "message": SETTINGS_SAVED_MESSAGE}
+    return settings_payload()
+
+@app.route('/api/restart', methods=['POST'])
+@require_group('BOT_CONTROL_GROUP', 'Bot Restart')
+def api_restart():
+    if schedule_restart():
+        return {"success": True, "message": "Restart initiated - the bot is shutting down and will come back up shortly."}
+    return {"success": False, "error": "Restart failed: the bot's event loop was not available. Check the logs."}, 500
+
+# The built React app (frontend/dist). Every unknown path below /v2/ gets
+# index.html so client-side routes survive a reload.
+FRONTEND_DIST_DIR = os.path.join(SCRIPT_DIR, "frontend", "dist")
+
+@app.route('/v2')
+@app.route('/v2/')
+@app.route('/v2/<path:path>')
+def new_ui(path=''):
+    if not os.path.isfile(os.path.join(FRONTEND_DIST_DIR, 'index.html')):
+        return "The new UI has not been built. Run 'npm run build' in frontend/.", 503
+    if path and os.path.isfile(os.path.join(FRONTEND_DIST_DIR, path)):
+        # Vite puts a content hash in every asset name, so they can be cached for good.
+        max_age = 31536000 if path.startswith('assets/') else 0
+        return send_from_directory(FRONTEND_DIST_DIR, path, max_age=max_age)
+    if path.startswith('assets/'):
+        return "Not found", 404
+    response = send_from_directory(FRONTEND_DIST_DIR, 'index.html', max_age=0)
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 def run_flask():
     try:
