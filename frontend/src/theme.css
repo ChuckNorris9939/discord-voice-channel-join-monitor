@@ -1,0 +1,368 @@
+/*
+ * Gotham look on top of Blueprint's dark theme: near-black canvas, flat panels
+ * with 1px borders, small uppercase labels and monospace figures. Colors come
+ * from Blueprint's own palette tokens so components and custom parts match.
+ */
+:root {
+  --g-canvas: var(--bp-palette-black);
+  --g-surface: var(--bp-palette-dark-gray-1);
+  --g-surface-raised: var(--bp-palette-dark-gray-2);
+  --g-border: var(--bp-palette-dark-gray-3);
+  --g-border-strong: var(--bp-palette-dark-gray-5);
+  --g-text: var(--bp-palette-light-gray-5);
+  --g-text-muted: var(--bp-palette-gray-4);
+  --g-accent: var(--bp-palette-blue-4);
+  --g-accent-strong: var(--bp-palette-blue-3);
+  --g-ok: var(--bp-palette-green-4);
+  --g-warn: var(--bp-palette-orange-4);
+  --g-danger: var(--bp-palette-red-4);
+  --g-mono: "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  --g-gap: 12px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--g-canvas);
+  color: var(--g-text);
+}
+
+/* ---------- Shell ---------- */
+
+.g-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+/* Thin strip above the navbar, like a classification banner: it states which
+   environment the bot runs in, so testing mode is impossible to miss. */
+.g-env-banner {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--g-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--bp-palette-black);
+  background: var(--bp-palette-green-3);
+}
+
+.g-env-banner.is-testing {
+  background: var(--bp-palette-orange-4);
+}
+
+.g-navbar.bp6-navbar {
+  background: var(--g-surface);
+  border-bottom: 1px solid var(--g-border);
+  box-shadow: none;
+  padding: 0 16px;
+}
+
+.g-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--g-text);
+}
+
+.g-brand:hover {
+  text-decoration: none;
+  color: #fff;
+}
+
+.g-brand-name {
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  font-size: 13px;
+}
+
+.g-brand-sub {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--g-text-muted);
+  text-transform: uppercase;
+}
+
+.g-nav-link.bp6-button {
+  border-radius: 0;
+  height: 50px;
+  padding: 0 14px;
+  border-bottom: 2px solid transparent;
+  letter-spacing: 0.04em;
+}
+
+.g-nav-link.is-active {
+  border-bottom-color: var(--g-accent);
+  color: #fff;
+}
+
+.g-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 20px 40px;
+  box-sizing: border-box;
+}
+
+/* ---------- Page header ---------- */
+
+.g-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--g-border);
+}
+
+.g-page-eyebrow {
+  font-family: var(--g-mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--g-accent);
+  margin-bottom: 4px;
+}
+
+.g-page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.g-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Panels ---------- */
+
+.g-panel {
+  background: var(--g-surface);
+  border: 1px solid var(--g-border);
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.g-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--g-border);
+}
+
+.g-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--g-text-muted);
+}
+
+.g-panel-body {
+  padding: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.g-panel-body.is-flush {
+  padding: 0;
+}
+
+/* ---------- Grids ---------- */
+
+.g-grid {
+  display: grid;
+  gap: var(--g-gap);
+}
+
+.g-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin-bottom: var(--g-gap);
+}
+
+.g-cols-2 {
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+}
+
+@media (max-width: 600px) {
+  .g-main {
+    padding: 12px 16px 32px;
+  }
+  .g-cols-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- KPI tile ---------- */
+
+.g-kpi {
+  background: var(--g-surface);
+  border: 1px solid var(--g-border);
+  border-left: 2px solid var(--g-border-strong);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.g-kpi.intent-primary { border-left-color: var(--g-accent); }
+.g-kpi.intent-success { border-left-color: var(--g-ok); }
+.g-kpi.intent-warning { border-left-color: var(--g-warn); }
+.g-kpi.intent-danger { border-left-color: var(--g-danger); }
+
+.g-kpi-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--g-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.g-kpi-value {
+  font-family: var(--g-mono);
+  font-size: 22px;
+  font-weight: 500;
+  color: #fff;
+  margin-top: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.g-kpi-sub {
+  font-size: 11px;
+  color: var(--g-text-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Key/value list ---------- */
+
+.g-kv {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) 1fr;
+  margin: 0;
+}
+
+.g-kv dt,
+.g-kv dd {
+  margin: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--g-border);
+}
+
+.g-kv dt {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--g-text-muted);
+}
+
+.g-kv dd {
+  font-family: var(--g-mono);
+  text-align: right;
+  color: #fff;
+}
+
+.g-kv dt:last-of-type,
+.g-kv dd:last-of-type {
+  border-bottom: none;
+}
+
+/* ---------- Status dot ---------- */
+
+.g-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--g-text-muted);
+  flex-shrink: 0;
+}
+
+.g-dot.is-ok { background: var(--g-ok); box-shadow: 0 0 6px var(--g-ok); }
+.g-dot.is-warn { background: var(--g-warn); }
+.g-dot.is-danger { background: var(--g-danger); box-shadow: 0 0 6px var(--g-danger); }
+.g-dot.is-live { animation: g-pulse 1.6s ease-in-out infinite; }
+
+@keyframes g-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .g-dot.is-live { animation: none; }
+}
+
+/* ---------- Misc ---------- */
+
+.g-mono {
+  font-family: var(--g-mono);
+}
+
+.g-muted {
+  color: var(--g-text-muted);
+}
+
+.g-meta {
+  font-family: var(--g-mono);
+  font-size: 11px;
+  color: var(--g-text-muted);
+}
+
+.g-center-state {
+  padding: 48px 16px;
+}
+
+/* Blueprint defaults tuned for the flat look */
+.bp6-dark .bp6-card {
+  background: var(--g-surface);
+  box-shadow: none;
+  border: 1px solid var(--g-border);
+  border-radius: 2px;
+}
+
+.bp6-dark .bp6-html-table {
+  width: 100%;
+}
+
+.bp6-dark .bp6-html-table th {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--g-text-muted);
+}
+
+.bp6-dark .bp6-html-table td.is-num,
+.bp6-dark .bp6-html-table th.is-num {
+  text-align: right;
+  font-family: var(--g-mono);
+}
