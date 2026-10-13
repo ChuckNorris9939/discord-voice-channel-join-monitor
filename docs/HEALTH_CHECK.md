@@ -26,7 +26,7 @@ The health check system includes multiple layers of monitoring:
 
 ```bash
 # Use the updated docker-compose.yml with built-in health checks
-docker-compose up -d
+docker compose up -d
 
 # Check health status
 docker ps  # Look for "healthy" status
@@ -36,7 +36,7 @@ docker ps  # Look for "healthy" status
 
 ```bash
 # Use the enhanced docker-compose with external health monitor
-docker-compose -f docker-compose.health.yml up -d
+docker compose -f docker-compose.health.yml up -d
 
 # Monitor logs
 docker logs discord-bot-health-monitor
@@ -128,8 +128,8 @@ curl -f http://localhost:8083/status
 # Restart the container manually
 docker restart discord-tanga-bot
 
-# Or using docker-compose
-docker-compose restart dc_voice_monitor
+# Or using docker compose (v2 plugin)
+docker compose restart dc_voice_monitor
 ```
 
 ## Customization

@@ -18,14 +18,17 @@ pip install -r requirements.txt
 cp env.example .env  # then fill in DISCORD_TOKEN and other settings
 python main.py
 
-# Docker (recommended)
-docker-compose up -d
+# Docker (recommended) - use the v2 plugin `docker compose`, NOT `docker-compose`:
+# the host's docker-compose 1.29 fails on recreate with KeyError: 'ContainerConfig'
+# against Docker Engine 28, after it has already stopped and renamed the old
+# container (bot left offline). Fix: `docker rm <renamed container>`, then use v2.
+docker compose up -d
 
 # Docker (with build)
-docker-compose up --build -d
+docker compose up --build -d
 
 # Docker with health monitoring
-docker-compose -f docker-compose.health.yml up -d
+docker compose -f docker-compose.health.yml up -d
 
 # Build Docker image
 docker build . -t dc_voice_monitor
