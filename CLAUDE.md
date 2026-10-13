@@ -36,7 +36,7 @@ docker build . -t dc_voice_monitor
 ### Testing
 
 ```bash
-python -m unittest tests.test_main tests.test_api tests.test_voice_stats    # 46 tests, green
+python -m unittest tests.test_main tests.test_api tests.test_voice_stats    # 47 tests, green
 ```
 
 All suites pass. Things to know before extending them:
@@ -107,6 +107,7 @@ The UI is being migrated from the Jinja templates to **React 19 + Blueprint 6** 
 - **Serving:** `/v2/<path>` returns files from `frontend/dist/` (hashed `assets/` are cached for a year) and falls back to `index.html` for client-side routes. Without a build it answers 503. The Dockerfile builds the frontend in a `node:22-slim` stage.
 - **Structure:** `src/components/ui.tsx` has the building blocks every page uses (Page, Panel, Kpi, KeyValueList, ErrorState, ...), `src/theme.css` the Gotham styling on top of Blueprint's dark theme (`--g-*` tokens map to Blueprint palette variables), `src/lib/` the API client, polling hook, session context and toaster. `pages/Dashboard.tsx` is the reference page.
 - **Discord IDs stay strings** in the API and the frontend — 64-bit snowflakes lose digits as JavaScript numbers.
+- **Use `PopoverNext`, not `Popover`.** Blueprint's legacy `Popover` renders at the top-left corner under React 19. Popovers inside `Table2` column headers don't receive clicks either, which is why the Join Logs filters sit in a toolbar.
 
 Frontend development:
 
