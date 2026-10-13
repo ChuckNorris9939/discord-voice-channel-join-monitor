@@ -1,4 +1,14 @@
 # Filename: Dockerfile
+
+# Build the new web UI (React + Blueprint, served by Flask under /v2/).
+# Everything is bundled here, so the UI loads nothing from external CDNs.
+FROM node:22-slim AS frontend
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12
 
 # Install ffmpeg, wget, unzip and curl for health checks
@@ -29,6 +39,9 @@ RUN chmod +x health_check.sh
 
 # Copy templates directory
 COPY templates/ templates/
+
+# Built frontend from the first stage
+COPY --from=frontend /frontend/dist frontend/dist
 
 # Copy data assets (images and sounds)
 COPY data/assets/images/ data/assets/images/

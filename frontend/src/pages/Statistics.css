@@ -1,0 +1,31 @@
+.gs-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: var(--g-gap); }
+.gs-toolbar .gs-range { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gs-toolbar input[type="date"] { width: 150px; color-scheme: dark; }
+
+.gs-rank { width: 100%; border-collapse: collapse; font-size: 12px; }
+.gs-rank td { padding: 4px 6px; vertical-align: middle; border-top: 1px solid var(--g-border); }
+.gs-rank tr:first-child td { border-top: 0; }
+.gs-rank .gs-n { width: 24px; color: var(--g-text-muted); font-family: var(--g-mono); text-align: right; }
+.gs-rank .gs-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-rank .gs-name.has-tip { cursor: help; text-decoration: underline dotted var(--g-border-strong); text-underline-offset: 3px; }
+.gs-rank .gs-bar { width: 40%; min-width: 60px; }
+.gs-rank .gs-val { text-align: right; white-space: nowrap; font-family: var(--g-mono); }
+.gs-rank .gs-val span { color: var(--g-text-muted); }
+.gs-track { height: 6px; background: var(--g-surface-raised); }
+.gs-fill { height: 100%; background: var(--g-accent); }
+.gs-fill.is-warn { background: var(--g-warn); }
+
+.gs-cols { display: flex; align-items: stretch; gap: 2px; height: 150px; }
+.gs-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.gs-col-bar-wrap { flex: 1; display: flex; align-items: flex-end; border-bottom: 1px solid var(--g-border-strong); }
+.gs-col-bar { width: 100%; background: var(--g-accent-strong); opacity: .8; }
+.gs-col:hover .gs-col-bar, .gs-col.is-peak .gs-col-bar { background: var(--g-accent); opacity: 1; }
+.gs-col-label { font-family: var(--g-mono); font-size: 10px; color: var(--g-text-muted); text-align: center; padding-top: 4px; overflow: hidden; white-space: nowrap; }
+.gs-cols.is-dense .gs-col-label { font-size: 9px; }
+
+.gs-trend { width: 100%; height: 190px; display: block; }
+.gs-axis { display: flex; justify-content: space-between; font-family: var(--g-mono); font-size: 10px; color: var(--g-text-muted); margin-top: 4px; }
+.gs-hint { margin: 0 0 8px; }
+.gs-scroll { overflow-x: auto; }
+.gs-full { grid-column: 1 / -1; }
+@media (max-width: 600px) { .gs-rank .gs-name { max-width: 100px; } .gs-toolbar input[type="date"] { width: 138px; } }

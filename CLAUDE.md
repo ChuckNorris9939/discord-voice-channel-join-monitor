@@ -36,13 +36,14 @@ docker build . -t dc_voice_monitor
 ### Testing
 
 ```bash
-python -m unittest tests.test_main tests.test_voice_stats    # 32 tests, green
+python -m unittest tests.test_main tests.test_api tests.test_voice_stats    # 46 tests, green
 ```
 
-Both suites pass. Things to know before extending them:
+All suites pass. Things to know before extending them:
 
 - **`main.py` needs Python 3.10+** (`X | None` syntax), but the repo `.venv` is 3.8. Anything importing `main` therefore only runs inside the container:
-  `docker run --rm -v "$(pwd)":/app -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_main`
+  `docker run --rm -v "$(pwd)":/app -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_main tests.test_api`
+  Importing `main` writes to `data/logs/` and `data/` is the live volume, so add `-v /some/scratch/dir:/app/data` to keep test runs away from production data.
   `voice_stats.py` and its tests are 3.8-compatible and run in the venv directly.
 - **`tests/test_main.py` gives each test a temp database file.** A `":memory:"` database cannot be used: `main.py` opens a new connection per operation and every `":memory:"` connection is a separate empty database. The `sqlite3.connect` patch must also call a saved reference to the real function — `main.sqlite3` is the same module object as `sqlite3`, so a naive patch recurses infinitely.
 - Tests covering `on_voice_state_update` and the `/viewlogs` command were removed: they targeted the pre-py-cord command API, module-level config on `main` (config now lives in `config_loader`), and the dropped `user_joins` table. `on_voice_state_update` has since grown auto-join, AFK and hidden-channel branches, so testing it needs a fresh, much richer set of mocks.
@@ -94,7 +95,28 @@ Three tables, auto-created on startup:
 
 Key routes: `/` dashboard, `/view_join_logs`, `/statistics` (voice analytics, `?period=7d|30d|90d|365d|all`), `/garmin_recordings`, `/settings`, `/restart_bot`, `/status` (health JSON), `/cleanup/run`, `/garmin/start|stop|save|autojoin|stt_output`. Templates are in `templates/`.
 
-Templates have no external dependencies — no CDN scripts or fonts. Charts on `/statistics` are hand-rolled CSS bars and inline SVG so the dashboard works without internet access.
+Templates have no external dependencies — no CDN scripts or fonts. Charts on `/statistics` are hand-rolled CSS bars and inline SVG so the dashboard works without internet access. The same rule holds for the new UI (below): everything is bundled by Vite. Besides offline use this avoids sending visitors' IPs to third parties (GDPR, cf. the Google Fonts ruling LG München I, 3 O 17493/20).
+
+### New web UI (`frontend/`, served under `/v2/`)
+
+The UI is being migrated from the Jinja templates to **React 19 + Blueprint 6** (Vite, TypeScript) with a "Palantir Gotham" look. Both UIs run side by side until the migration is finished: the old one links to `/v2/`, the new one has a "Classic UI" link back.
+
+- **No duplicated logic.** The Flask views and the `/api/*` endpoints are thin wrappers around the same helpers in `main.py`: `fetch_join_logs()`, `build_statistics()`, `list_recording_groups()`, `apply_settings()` / `current_settings()` / `find_vosk_models()`, `schedule_restart()`, `access_flags()`, `format_uptime()`. Change behaviour there, never in only one UI. The Garmin and cleanup endpoints already returned JSON and are used by both UIs unchanged.
+- **API:** `/api/session` (user, groups, access flags, versions, testing mode), `/api/overview`, `/api/logs`, `/api/statistics`, `/api/recordings`, `/api/settings` (GET, POST JSON), `/api/restart` (POST). They sit behind the same `before_request` / `require_group` checks; `deny()` answers `/api/*` with a JSON 403 that carries the required and actual groups.
+- **`/api/settings` uses the lowercase form field names as keys**, so the client posts the object back unchanged. `apply_settings()` writes every field, as the old form did: a missing key resets that setting to its default.
+- **Serving:** `/v2/<path>` returns files from `frontend/dist/` (hashed `assets/` are cached for a year) and falls back to `index.html` for client-side routes. Without a build it answers 503. The Dockerfile builds the frontend in a `node:22-slim` stage.
+- **Structure:** `src/components/ui.tsx` has the building blocks every page uses (Page, Panel, Kpi, KeyValueList, ErrorState, ...), `src/theme.css` the Gotham styling on top of Blueprint's dark theme (`--g-*` tokens map to Blueprint palette variables), `src/lib/` the API client, polling hook, session context and toaster. `pages/Dashboard.tsx` is the reference page.
+- **Discord IDs stay strings** in the API and the frontend — 64-bit snowflakes lose digits as JavaScript numbers.
+
+Frontend development:
+
+```bash
+cd frontend && npm install
+npm run build            # type check + production build into dist/
+npm run dev              # Vite on :5173/v2/, proxies /api etc. to :9090
+# web server only (no Discord login), against a COPY of data/ - saving settings writes to it:
+docker run --rm -p 9090:9090 -v "$(pwd)":/app -v /path/to/data-copy:/app/data -w /app --entrypoint python dc_voice_monitor scripts/dev_web.py
+```
 
 ### Web UI access control
 
@@ -114,7 +136,7 @@ The five settings are configured at runtime under Settings → Access Control. R
 - **An empty group setting means that area is unrestricted** — that is the default, so deploying cannot lock anyone out.
 - **A request with no `X-authentik-groups` header is allowed through.** Only the proxy adds it, so this keeps direct/local access working. It also means the check is not a defence against anything that can already reach the container port.
 - **`/status` is exempt** (`ACCESS_EXEMPT_PATHS`) — the Docker healthcheck and `health_check.py` poll it without going through the proxy, so gating it would mark the container unhealthy.
-- Templates get `can_join_logs` / `can_settings` / `can_bot_control` / `can_recordings` from a context processor to hide unusable controls. That is cosmetic; every protected route checks for itself.
+- Templates get `can_join_logs` / `can_settings` / `can_bot_control` / `can_recordings` from a context processor (the new UI from `/api/session`) to hide unusable controls. That is cosmetic; every protected route checks for itself.
 
 **Flask is installed without the `async` extra, so Flask views must be `def`, never `async def`** — an async view returns HTTP 500 for everyone. `/restart_bot` had this bug; it hands its coroutine to the bot's loop with `asyncio.run_coroutine_threadsafe` and needs no `await` of its own. Restarting relies on `restart: unless-stopped` in the compose file: the process exits 0 after `bot.close()`, and only that policy brings it back (`on-failure` would not).
 
@@ -146,3 +168,4 @@ Key env vars: `LOG_LEVEL`, `PORT` (default 8080), `STT_ENGINE`, `GARMIN_RECORDIN
 - `data/` must be volume-mounted to persist the database, logs, and recordings across restarts
 - System dependency `ffmpeg` is installed in the Dockerfile (required by pydub for MP3 output)
 - Dockerfile health check pings `/status` every 30s
+- The image is a two-stage build: `node:22-slim` builds `frontend/dist`, the Python stage copies it in. `.dockerignore` keeps `data/` out of the build context except `data/assets/images` and `data/assets/sounds`, which the image bundles.

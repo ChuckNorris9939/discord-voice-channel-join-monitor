@@ -1,4 +1,4 @@
-import { Alignment, Classes, Icon, Navbar, Popover, Tag, type IconName } from "@blueprintjs/core";
+import { Alignment, Classes, Icon, Navbar, PopoverNext, Tag, type IconName } from "@blueprintjs/core";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { useSession } from "../lib/session";
@@ -23,7 +23,7 @@ function UserMenu() {
   const session = useSession();
   const groups = session.groups;
   return (
-    <Popover
+    <PopoverNext
       placement="bottom-end"
       content={
         <div style={{ padding: 12, maxWidth: 320 }}>
@@ -44,9 +44,9 @@ function UserMenu() {
     >
       <button type="button" className={`${Classes.BUTTON} ${Classes.MINIMAL}`}>
         <Icon icon="user" />
-        <span className={`${Classes.BUTTON_TEXT} g-mono`}>{session.username || "local"}</span>
+        <span className={`${Classes.BUTTON_TEXT} g-mono g-user-name`}>{session.username || "local"}</span>
       </button>
-    </Popover>
+    </PopoverNext>
   );
 }
 
@@ -79,6 +79,7 @@ export function AppShell(props: { children: ReactNode }) {
               <NavLink
                 key={item.to}
                 to={item.to}
+                title={item.label}
                 end={item.to === "/"}
                 className={({ isActive }) =>
                   `${Classes.BUTTON} ${Classes.MINIMAL} g-nav-link ${isActive ? "is-active" : ""}`
@@ -90,8 +91,8 @@ export function AppShell(props: { children: ReactNode }) {
             ))}
         </Navbar.Group>
         <Navbar.Group align={Alignment.END}>
-          <span className="g-meta" style={{ marginRight: 8 }}>v{session.bot_version}</span>
-          <a href="/" className={`${Classes.BUTTON} ${Classes.MINIMAL}`} title="Back to the old interface">
+          <span className="g-meta g-nav-version" style={{ marginRight: 8 }}>v{session.bot_version}</span>
+          <a href="/" className={`${Classes.BUTTON} ${Classes.MINIMAL} g-nav-classic`} title="Back to the old interface">
             <Icon icon="history" />
             <span className={Classes.BUTTON_TEXT}>Classic UI</span>
           </a>

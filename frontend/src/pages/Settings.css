@@ -1,0 +1,73 @@
+.g-settings {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--g-gap);
+  align-items: start;
+}
+.g-settings-nav {
+  position: sticky;
+  top: 12px;
+  background: var(--g-surface);
+  border: 1px solid var(--g-border);
+  display: flex;
+  flex-direction: column;
+}
+.g-settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: none;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--g-border);
+  color: var(--g-text-muted);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.g-settings-nav button:last-child { border-bottom: 0; }
+.g-settings-nav button:hover { color: var(--g-text); background: var(--g-surface-raised); }
+.g-settings-nav button.is-active { color: var(--g-text); border-left-color: var(--g-accent); background: var(--g-surface-raised); }
+.g-settings-nav .g-count { margin-left: auto; }
+.g-field {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--g-border);
+}
+.g-field:first-child { padding-top: 0; }
+.g-field:last-child { border-bottom: 0; padding-bottom: 0; }
+.g-field .bp6-form-group { margin: 0; }
+.g-field-control { max-width: 560px; }
+.g-field.is-dirty { box-shadow: -8px 0 0 -6px var(--g-warn); }
+.g-field-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.g-field-key { font-family: var(--g-mono); font-size: 10px; color: var(--g-text-muted); }
+.g-field-help { margin: 6px 0 0; font-size: 12px; color: var(--g-text-muted); max-width: 720px; }
+.g-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: var(--g-gap);
+  padding: 10px 12px;
+  background: var(--g-surface);
+  border: 1px solid var(--g-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.g-savebar .g-grow { flex: 1; min-width: 120px; }
+@media (max-width: 800px) {
+  .g-settings { grid-template-columns: minmax(0, 1fr); }
+  .g-settings-nav { position: static; flex-direction: row; overflow-x: auto; }
+  .g-settings-nav button { border-left: 0; border-bottom: 2px solid transparent; border-right: 1px solid var(--g-border); }
+  .g-settings-nav button.is-active { border-bottom-color: var(--g-accent); }
+}

@@ -384,8 +384,9 @@ def list_recording_groups():
                 
                 # Check if this is an individual user recording or mixed recording
                 if "_user_" in filename:
-                    # Individual user recording: "recording_03.08.2025_08-53_user_username.mp3"
-                    base_filename = filename.replace("_user_", "_").rsplit("_", 1)[0]
+                    # Individual user recording: "recording_03.08.2025_08-53_user_username.mp3".
+                    # Split at the marker, not the last "_" - usernames may contain "_".
+                    base_filename = filename.split("_user_")[0]
                     username = filename.split("_user_")[1].replace(".mp3", "")
                     recording_type = "individual"
                     user_info = f"User {username}"

@@ -366,3 +366,45 @@ body {
   text-align: right;
   font-family: var(--g-mono);
 }
+
+/* ---------- Narrow screens: compact navbar ---------- */
+
+@media (max-width: 1000px) {
+  .g-brand-sub,
+  .g-nav-version,
+  .g-nav-classic .bp6-button-text {
+    display: none;
+  }
+}
+
+/* Icons only; the bar scrolls sideways instead of widening the page. */
+@media (max-width: 760px) {
+  .g-navbar.bp6-navbar {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0 8px;
+    scrollbar-width: none;
+  }
+  .g-navbar .bp6-navbar-group {
+    float: none;
+    flex-shrink: 0;
+  }
+  .g-navbar .bp6-align-right {
+    margin-left: auto;
+  }
+  .g-nav-link .bp6-button-text,
+  .g-user-name {
+    display: none;
+  }
+  .g-nav-link.bp6-button {
+    padding: 0 10px;
+  }
+}
+
+/* Native audio controls, toned down to sit in a dark table row. */
+.g-audio {
+  height: 36px;
+  color-scheme: dark;
+  filter: grayscale(1) brightness(0.85);
+}

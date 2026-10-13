@@ -122,6 +122,18 @@ class TestDataEndpoints(ApiTestCase):
         self.assertEqual([r['recording_type'] for r in recordings], ['mixed', 'individual'])
         self.assertNotIn('path', recordings[0])
 
+    def test_recordings_group_usernames_with_underscores(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('recording_05.10.2026_21-40.mp3',
+                         'recording_05.10.2026_21-40_user_vex_99.mp3',
+                         'recording_05.10.2026_21-40_user_nightowl.mp3'):
+                open(os.path.join(tmp, name), 'wb').close()
+            with patch.object(main, 'GARMIN_OUTPUT_DIR', tmp):
+                groups = self.client.get('/api/recordings').get_json()['groups']
+        self.assertEqual([g['base_filename'] for g in groups], ['recording_05.10.2026_21-40'])
+        self.assertEqual(sorted(r['username'] for r in groups[0]['recordings'] if r['username']),
+                         ['nightowl', 'vex_99'])
+
 
 class TestSettings(ApiTestCase):
 

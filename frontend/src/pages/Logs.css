@@ -1,0 +1,140 @@
+.logs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--g-border);
+}
+
+.logs-search {
+  flex: 0 1 320px;
+  min-width: 200px;
+}
+
+.logs-chip {
+  max-width: 360px;
+}
+
+.logs-table {
+  height: calc(100vh - 340px);
+  min-height: 380px;
+  overflow: hidden;
+}
+
+.logs-filter-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.logs-cell {
+  font-size: 12px;
+}
+
+.logs-muted {
+  color: var(--g-text-muted);
+}
+
+.logs-event {
+  font-family: var(--g-mono);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.bp6-dark .bp6-table-cell.logs-event.is-join { color: var(--g-ok); }
+.bp6-dark .bp6-table-cell.logs-event.is-leave { color: var(--g-danger); }
+.bp6-dark .bp6-table-cell.logs-event.is-switch { color: var(--g-warn); }
+
+/* ---------- Filter popovers ---------- */
+
+.logs-filter-panel {
+  width: 290px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+}
+
+.logs-filter-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--g-text-muted);
+  margin-bottom: 8px;
+}
+
+.logs-filter-actions {
+  margin: 8px 0;
+}
+
+.logs-option-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--g-border);
+  padding: 2px 6px;
+}
+
+.logs-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.logs-option .bp6-control {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.logs-option-label {
+  display: inline-block;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.logs-option-count {
+  font-family: var(--g-mono);
+  font-size: 11px;
+  color: var(--g-text-muted);
+}
+
+.logs-option-note {
+  font-size: 11px;
+  color: var(--g-text-muted);
+  text-align: center;
+  padding: 6px 4px;
+}
+
+.logs-date-row {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.logs-date-row span {
+  display: block;
+  font-size: 11px;
+  color: var(--g-text-muted);
+  margin-bottom: 4px;
+}
+
+.logs-date-row input {
+  width: 100%;
+}
+
+.logs-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.logs-table .bp6-table-column-name-text {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--g-text-muted);
+}
