@@ -4,6 +4,7 @@ services:
   dc_voice_monitor:
     build: .
     image: dc_voice_monitor
+    # No deploy.restart_policy here: it would override this, and the restart button needs it.
     restart: unless-stopped
     container_name: discord-tanga-bot
     env_file:
@@ -18,12 +19,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    deploy:
-      restart_policy:
-        condition: on-failure
-        delay: 5s
-        max_attempts: 3
-        window: 120s
 
   # External health check service (optional)
   health_monitor:
@@ -38,10 +33,3 @@ services:
     restart: unless-stopped
     environment:
       - DOCKER_HOST=unix:///var/run/docker.sock
-    # Run health check every 2 minutes
-    deploy:
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 5
-        window: 300s

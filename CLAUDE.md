@@ -6,12 +6,44 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A Discord bot that monitors voice channel joins/leaves, manages support forum threads, records voice conversations with optional Speech-to-Text, and exposes a Flask web dashboard. The project is primarily English-language (Discord messages, log output, and UI text are in English).
 
+## Hard rules
+
+Each of these is also enforced, by a deny rule or hook in `.claude/settings.json` or by a CI check (`.github/workflows/checks.yml`, which runs `tests/`). When a rule changes, change both.
+
+- Never run `docker-compose`; always use `docker compose`. (deny rule)
+- Never run tests against the live `data/` folder; mount a scratch directory at `/app/data`. (hook)
+- Only run `scripts/dev_web.py` against a copy of `data/`. (hook)
+- Install Python packages only inside a virtual environment (`.venv`), never system-wide. (hook)
+- Never write a Flask view as `async def`. (CI)
+- Every protected route needs `@require_group`; `/status` stays exempt. A new route must be added to the lists in `tests/test_api.py`. (CI)
+- Never load scripts, styles or fonts from a CDN. (CI)
+- Always use Blueprint's `PopoverNext`, never `Popover`. (CI)
+- Always keep Discord IDs as strings. (CI)
+- Never use a `:memory:` database in tests. (CI)
+- Always keep the `data/` mount and `restart: unless-stopped` in the compose files, without a `deploy.restart_policy`. (CI)
+- Never put secrets, Discord IDs, internal hosts, domains or IPs into tracked files; this repository is public. (CI, for the detectable part)
+
+The hooks live in `.claude/hooks/` and match how a command is written, so they catch mistakes, not every possible spelling.
+
+## Public and private files
+
+This repository is public and holds everything needed to work on the project. What belongs to one installation stays in files that git ignores:
+
+| File | Content |
+|---|---|
+| `.env` | token and server-specific settings |
+| `data/` | database, logs, recordings, speech models |
+| `docker-compose.override.yml` | host-specific networks and ports; start from `docker-compose.override.example.yml` |
+| `CLAUDE.local.md` | private notes for agents: host, deployment state, open work |
+
+To move to another server: clone the repository, stop the bot, copy these four over, then `docker compose up -d --build`. New general knowledge goes into `CLAUDE.md`, anything about a specific host or person into `CLAUDE.local.md`.
+
 ## Commands
 
 ### Running the bot
 
 ```bash
-# always use .venv enviroment
+# use .venv for local installs (it is Python 3.8: main.py itself needs the container, see Testing)
 source  .venv/bin/activate
 # Local development
 pip install -r requirements.txt
@@ -39,15 +71,15 @@ docker build . -t dc_voice_monitor
 ### Testing
 
 ```bash
-python -m unittest tests.test_main tests.test_api tests.test_voice_stats    # 47 tests, green
+python -m unittest tests.test_main tests.test_api tests.test_voice_stats tests.test_rules    # 58 tests, green
 ```
 
 All suites pass. Things to know before extending them:
 
 - **`main.py` needs Python 3.10+** (`X | None` syntax), but the repo `.venv` is 3.8. Anything importing `main` therefore only runs inside the container:
-  `docker run --rm -v "$(pwd)":/app -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_main tests.test_api`
-  Importing `main` writes to `data/logs/` and `data/` is the live volume, so add `-v /some/scratch/dir:/app/data` to keep test runs away from production data.
-  `voice_stats.py` and its tests are 3.8-compatible and run in the venv directly.
+  `docker run --rm -v "$(pwd)":/app -v /some/scratch/dir:/app/data -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_main tests.test_api`
+  The second mount matters: importing `main` writes to `data/logs/`, and `data/` is the live volume.
+  `tests.test_voice_stats` and `tests.test_rules` are 3.8-compatible and run in the venv directly.
 - **`tests/test_main.py` gives each test a temp database file.** A `":memory:"` database cannot be used: `main.py` opens a new connection per operation and every `":memory:"` connection is a separate empty database. The `sqlite3.connect` patch must also call a saved reference to the real function — `main.sqlite3` is the same module object as `sqlite3`, so a naive patch recurses infinitely.
 - Tests covering `on_voice_state_update` and the `/viewlogs` command were removed: they targeted the pre-py-cord command API, module-level config on `main` (config now lives in `config_loader`), and the dropped `user_joins` table. `on_voice_state_update` has since grown auto-join, AFK and hidden-channel branches, so testing it needs a fresh, much richer set of mocks.
 - Removed alongside them: `test_web_interface.py` (contained no `TestCase`), `test_garmin_voice.py`, `test_aligned_recording.py`, `test_aligned_implementation.py` (imported `voice_recv` / `AlignedPerUserSink`, gone since the py-cord migration).
@@ -142,15 +174,19 @@ The five settings are configured at runtime under Settings → Access Control. R
 - **`/status` is exempt** (`ACCESS_EXEMPT_PATHS`) — the Docker healthcheck and `health_check.py` poll it without going through the proxy, so gating it would mark the container unhealthy.
 - Templates get `can_join_logs` / `can_settings` / `can_bot_control` / `can_recordings` from a context processor (the new UI from `/api/session`) to hide unusable controls. That is cosmetic; every protected route checks for itself.
 
-**Flask is installed without the `async` extra, so Flask views must be `def`, never `async def`** — an async view returns HTTP 500 for everyone. `/restart_bot` had this bug; it hands its coroutine to the bot's loop with `asyncio.run_coroutine_threadsafe` and needs no `await` of its own. Restarting relies on `restart: unless-stopped` in the compose file: the process exits 0 after `bot.close()`, and only that policy brings it back (`on-failure` would not).
+**Flask is installed without the `async` extra, so Flask views must be `def`, never `async def`** — an async view returns HTTP 500 for everyone. `/restart_bot` had this bug; it hands its coroutine to the bot's loop with `asyncio.run_coroutine_threadsafe` and needs no `await` of its own. Restarting relies on `restart: unless-stopped` in the compose file: the process exits 0 after `bot.close()`, and only that policy brings it back (`on-failure` would not). A `deploy.restart_policy` block silently overrides `restart:`, so there must be none; check the effective policy with `docker inspect --format '{{json .HostConfig.RestartPolicy}}' discord-tanga-bot`.
 
 ### Voice recording is currently disabled (DAVE)
 
-Discord enforced its DAVE end-to-end encryption for voice on 2 March 2026. py-cord 2.8 implements DAVE for *sending* only; **voice reception is still unimplemented** (py-cord issue #3139, tracking ~60 tasks). Calling `start_recording()` therefore raises `'LiveSTTMP3Sink' object has no attribute '__sink_listeners__'`, which made the bot crash out of the channel on every join.
+Discord enforced its DAVE end-to-end encryption for voice on 2 March 2026. py-cord up to 2.8.1 implements DAVE for *sending* only. **Reception was merged into py-cord `master` on 7 December 2026 (PR #3159) but is not in a release yet** (as of 24 December 2026, 2.8.1 is the latest on PyPI). Calling `start_recording()` therefore raises `'LiveSTTMP3Sink' object has no attribute '__sink_listeners__'`, which made the bot crash out of the channel on every join.
 
 `TEMP_DAVE_FIX` (default `false`, toggle under Settings → Garmin) works around this: when on, `garmin_voice.py` connects to the channel and returns early instead of creating a `LiveSTTMP3Sink` — the bot stays in voice, records nothing. All three `start_recording()` call sites are guarded: the initial join, the restart-after-save path, and `_restart_recording()`.
 
-The flag is read at join time, so flipping it applies to the next join without a restart. Turn it back off once #3139 lands and voice reception works again.
+The flag is read at join time, so flipping it applies to the next join without a restart. Turn it back off once a py-cord release with #3159 is installed and recording has been tested. Known before the upgrade:
+
+- `Sink.write()` now receives `VoiceData | bytes`; `LiveSTTMP3Sink.write()` in `garmin_voice.py` expects raw bytes and most likely needs adapting. `start_recording(sink, callback)` and `MP3Sink` still exist.
+- py-cord `master` needs Python 3.11+ (the image has 3.12).
+- py-cord issue #3537 (open): while receiving, the bot's own playback can go silent when someone joins or leaves.
 
 ### STT engines
 
@@ -168,7 +204,7 @@ Key env vars: `LOG_LEVEL`, `PORT` (default 8080), `STT_ENGINE`, `GARMIN_RECORDIN
 
 ## Docker notes
 
-- Container name: `discord-tanga-bot`; host port 8083 → container 8080
+- Container name: `discord-tanga-bot`; `docker-compose.yml` publishes 8083 and expects `PORT=8083` in `.env` (its health check polls that port)
 - `data/` must be volume-mounted to persist the database, logs, and recordings across restarts
 - System dependency `ffmpeg` is installed in the Dockerfile (required by pydub for MP3 output)
 - Dockerfile health check pings `/status` every 30s

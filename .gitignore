@@ -39,3 +39,8 @@ Cursor
 *.db
 *.sqlite
 *.sqlite3
+
+# Private, host-specific notes and settings (see "Public and private files" in CLAUDE.md)
+CLAUDE.local.md
+docker-compose.override.yml
+.claude/settings.local.json

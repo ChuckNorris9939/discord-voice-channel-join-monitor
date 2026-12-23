@@ -108,14 +108,15 @@ Details in [docs/HEALTH_CHECK.md](docs/HEALTH_CHECK.md).
 ## Tests
 
 ```bash
-python -m unittest tests.test_main tests.test_voice_stats
+python -m unittest tests.test_voice_stats tests.test_rules
 ```
 
-`main.py` requires Python 3.10+, so any test importing it has to run inside the container:
+`main.py` requires Python 3.10+, so any test importing it has to run inside the container. Mount a scratch directory over `data/` so the tests stay away from the live database:
 
 ```bash
-docker run --rm -v "$(pwd)":/app -w /app --entrypoint python dc_voice_monitor \
-  -m unittest tests.test_main tests.test_voice_stats
+docker run --rm -v "$(pwd)":/app -v /some/scratch/dir:/app/data -w /app \
+  --entrypoint python dc_voice_monitor \
+  -m unittest tests.test_main tests.test_api tests.test_voice_stats tests.test_rules
 ```
 
 ## Further documentation

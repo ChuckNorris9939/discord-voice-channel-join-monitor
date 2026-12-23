@@ -515,7 +515,7 @@ def apply_settings(values):
             ('stt_engine', DB_KEY_STT_ENGINE, 'google'),
             ('vosk_model_path', DB_KEY_VOSK_MODEL_PATH, 'data/assets/models/vosk-model-small-de-0.15/'),
             ('garmin_auto_join_enabled', DB_KEY_GARMIN_AUTO_JOIN_ENABLED, 'true'),
-            ('garmin_auto_join_channels', DB_KEY_GARMIN_AUTO_JOIN_CHANNELS, '1080202313211326584,571755941725208616,492036470681632778'),
+            ('garmin_auto_join_channels', DB_KEY_GARMIN_AUTO_JOIN_CHANNELS, ''),
             ('garmin_record_seconds', DB_KEY_GARMIN_RECORD_SECONDS, '600'),
             ('garmin_max_recording_duration', DB_KEY_GARMIN_MAX_RECORDING_DURATION, '3600'),
             ('garmin_stt_output_enabled', DB_KEY_GARMIN_STT_OUTPUT_ENABLED, 'true'),

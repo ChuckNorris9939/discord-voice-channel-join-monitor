@@ -1,9 +1,11 @@
 """Tests for the JSON API behind the new UI (/api/*, /v2).
 
 Needs Python 3.10+ like test_main, so run it in the container:
-    docker run --rm -v "$(pwd)":/app -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_api
+    docker run --rm -v "$(pwd)":/app -v /some/scratch/dir:/app/data -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_api
 """
+import inspect
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -89,15 +91,73 @@ class TestSessionAndAccess(ApiTestCase):
         self.assertEqual(response.get_json()['error'], 'forbidden')
 
 
+class TestRouteRules(ApiTestCase):
+    """Hard rules from CLAUDE.md that apply to every route."""
+
+    # A new route has to be added to one of these two, so its access is a decision.
+    PROTECTED = {
+        '/view_join_logs': 'JOIN_LOGS_GROUP',
+        '/api/logs': 'JOIN_LOGS_GROUP',
+        '/settings': 'SETTINGS_GROUP',
+        '/api/settings': 'SETTINGS_GROUP',
+        '/restart_bot': 'BOT_CONTROL_GROUP',
+        '/api/restart': 'BOT_CONTROL_GROUP',
+        '/cleanup/run': 'BOT_CONTROL_GROUP',
+        '/garmin_recordings': 'RECORDINGS_GROUP',
+        '/api/recordings': 'RECORDINGS_GROUP',
+        '/download_recording/<filename>': 'RECORDINGS_GROUP',
+        '/garmin/start': 'RECORDINGS_GROUP',
+        '/garmin/stop': 'RECORDINGS_GROUP',
+        '/garmin/save': 'RECORDINGS_GROUP',
+        '/garmin/autojoin': 'RECORDINGS_GROUP',
+        '/garmin/stt_output': 'RECORDINGS_GROUP',
+    }
+    # Only behind the general access group.
+    GENERAL = {'/', '/statistics', '/cleanup/stats', '/api/session', '/api/overview', '/api/statistics',
+               '/v2', '/v2/', '/v2/<path:path>', '/static/<path:filename>'}
+    EXEMPT = {'/status'}
+
+    def requests(self, rules):
+        """(path, method) for every route in rules."""
+        for rule in main.app.url_map.iter_rules():
+            if rule.rule in rules:
+                for method in rule.methods - {'HEAD', 'OPTIONS'}:
+                    yield rule.rule, re.sub(r'<[^>]+>', 'x', rule.rule), method
+
+    def test_no_async_views(self):
+        """Flask has no async extra here: an async view is a 500 for everyone."""
+        views = [name for name, view in main.app.view_functions.items() if inspect.iscoroutinefunction(view)]
+        self.assertEqual(views, [])
+
+    def test_every_route_is_classified(self):
+        rules = {rule.rule for rule in main.app.url_map.iter_rules()}
+        self.assertEqual(rules, set(self.PROTECTED) | self.GENERAL | self.EXEMPT)
+
+    def test_protected_routes_check_their_group(self):
+        for rule, path, method in self.requests(self.PROTECTED):
+            setting = self.PROTECTED[rule]
+            with self.subTest(rule=rule, method=method), patch.object(cfg, setting, 'discord_Administrator'):
+                response = self.client.open(path, method=method, headers={GROUPS: 'discord_User+'})
+                self.assertEqual(response.status_code, 403)
+
+    def test_general_access_covers_everything_but_status(self):
+        with patch.object(cfg, 'ACCESS_GROUP', 'discord_Member'):
+            for rule, path, method in self.requests(set(self.PROTECTED) | self.GENERAL):
+                with self.subTest(rule=rule, method=method):
+                    response = self.client.open(path, method=method, headers={GROUPS: 'someone_else'})
+                    self.assertEqual(response.status_code, 403)
+            self.assertNotEqual(self.client.get('/status', headers={GROUPS: 'someone_else'}).status_code, 403)
+
+
 class TestDataEndpoints(ApiTestCase):
 
     def test_logs_keep_snowflakes_as_strings(self):
-        main.log_voice_event(1080202313211326584, 'alice', 571755941725208616, 'General', 'join')
+        main.log_voice_event(123456789012345678, 'alice', 987654321098765432, 'General', 'join')
         data = self.client.get('/api/logs').get_json()
         self.assertTrue(data['success'])
         self.assertEqual(data['total_rows'], 1)
-        self.assertEqual(data['logs'][0][0], '1080202313211326584')
-        self.assertEqual(data['logs'][0][4], '571755941725208616')
+        self.assertEqual(data['logs'][0][0], '123456789012345678')
+        self.assertEqual(data['logs'][0][4], '987654321098765432')
 
     def test_overview_without_ready_bot(self):
         data = self.client.get('/api/overview').get_json()

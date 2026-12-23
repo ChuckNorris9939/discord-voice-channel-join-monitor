@@ -2,10 +2,13 @@ services:
   dc_voice_monitor:
     build: .
     image: dc_voice_monitor
+    # No deploy.restart_policy here: it would override this, and the restart button needs it.
     restart: unless-stopped
     container_name:  discord-tanga-bot
     env_file:
       - ./.env
+    # Host-specific changes (reverse proxy network, other ports) belong in
+    # docker-compose.override.yml, which compose merges in and git ignores.
     ports:
       - "8083:8083"  # Map host port 8083 to container port 8083
     volumes:
@@ -16,10 +19,3 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    deploy:
-      restart_policy:
-        condition: on-failure
-        delay: 5s
-        max_attempts: 3
-        window: 120s
-

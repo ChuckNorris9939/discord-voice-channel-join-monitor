@@ -1,0 +1,13 @@
+# Copy to docker-compose.override.yml (ignored by git) and adapt it to your host.
+# Example: bot behind a reverse proxy on the external Docker network "proxy".
+services:
+  dc_voice_monitor:
+    # No published port: requests without the auth proxy's headers are let through.
+    ports: !reset []
+    networks:
+      - default
+      - proxy
+
+networks:
+  proxy:
+    external: true
