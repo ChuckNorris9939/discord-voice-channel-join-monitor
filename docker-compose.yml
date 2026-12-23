@@ -10,7 +10,9 @@ services:
     # Host-specific changes (reverse proxy network, other ports) belong in
     # docker-compose.override.yml, which compose merges in and git ignores.
     ports:
-      - "8083:8083"  # Map host port 8083 to container port 8083
+      # Localhost only: the UI has no login of its own and lets requests without
+      # the auth proxy's headers through, so never publish it on all interfaces.
+      - "127.0.0.1:8083:8083"
     volumes:
       - ./data/:/app/data/
     healthcheck:

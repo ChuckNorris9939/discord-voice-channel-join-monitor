@@ -204,7 +204,7 @@ Key env vars: `LOG_LEVEL`, `PORT` (default 8080), `STT_ENGINE`, `GARMIN_RECORDIN
 
 ## Docker notes
 
-- Container name: `discord-tanga-bot`; `docker-compose.yml` publishes 8083 and expects `PORT=8083` in `.env` (its health check polls that port)
+- Container name: `discord-tanga-bot`; `docker-compose.yml` publishes 8083 on localhost only (the app has no login of its own) and expects `PORT=8083` in `.env` (its health check polls that port)
 - `data/` must be volume-mounted to persist the database, logs, and recordings across restarts
 - System dependency `ffmpeg` is installed in the Dockerfile (required by pydub for MP3 output)
 - Dockerfile health check pings `/status` every 30s
