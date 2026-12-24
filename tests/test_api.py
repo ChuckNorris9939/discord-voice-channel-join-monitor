@@ -260,7 +260,9 @@ class TestUiServing(ApiTestCase):
         for old, new in (('/v2', '/'), ('/v2/', '/'), ('/v2/logs', '/logs'),
                          ('/v2/statistics?period=7d', '/statistics?period=7d'),
                          ('/view_join_logs', '/logs'), ('/garmin_recordings', '/recordings'),
-                         ('/v2/%2F%2Fevil.example', '/evil.example'), ('/v2/%5C%5Cevil.example', '/evil.example')):
+                         ('/v2/%2F%2Fevil.example', '/evil.example'), ('/v2/%5C%5Cevil.example', '/evil.example'),
+                         # Browsers drop raw tabs, which would leave //evil.example
+                         ('/v2/%09/evil.example', '/%09/evil.example')):
             with self.subTest(old=old):
                 response = self.client.get(old)
                 self.assertEqual(response.status_code, 302)

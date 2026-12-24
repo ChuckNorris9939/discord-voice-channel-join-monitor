@@ -14,6 +14,7 @@ import signal
 import asyncio
 import time
 import logging.handlers
+from urllib.parse import quote
 
 # Import the audio cleanup service
 from audio_cleanup_service import cleanup_service, run_cleanup, get_cleanup_stats
@@ -1050,8 +1051,10 @@ LEGACY_PATHS = {'view_join_logs': '/logs', 'garmin_recordings': '/recordings', '
 @app.route('/<path:path>')
 def web_ui(path=''):
     if path.rstrip('/') in LEGACY_PATHS or path.startswith('v2/'):
-        # The leading slashes are stripped so this can only redirect within the app.
-        target = LEGACY_PATHS.get(path.rstrip('/')) or '/' + path[len('v2/'):].lstrip('/\\')
+        # Stripped and quoted, so this can only redirect within the app: browsers
+        # drop raw tabs and newlines, turning "/<tab>/host" into "//host".
+        rest = quote(path[len('v2/'):].lstrip('/\\'), safe='/')
+        target = LEGACY_PATHS.get(path.rstrip('/')) or '/' + rest
         query = request.query_string.decode()
         return redirect(target + ('?' + query if query else ''))
     if not os.path.isfile(os.path.join(FRONTEND_DIST_DIR, 'index.html')):
