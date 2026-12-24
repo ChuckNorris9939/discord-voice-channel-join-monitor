@@ -71,7 +71,7 @@ docker build . -t dc_voice_monitor
 ### Testing
 
 ```bash
-python -m unittest tests.test_main tests.test_api tests.test_voice_stats tests.test_rules    # 58 tests, green
+python -m unittest tests.test_main tests.test_api tests.test_voice_stats tests.test_rules    # 60 tests, green
 ```
 
 All suites pass. Things to know before extending them:
@@ -100,10 +100,10 @@ curl http://localhost:8080/status
 
 - **[main.py](main.py)** (~3200 lines) — Discord bot + embedded Flask web server. Contains all Discord event handlers, slash commands, background tasks, SQLite schema + queries, and all Flask routes. This is the primary file.
 - **[garmin_voice.py](garmin_voice.py)** (~1700 lines) — Voice recording system. Implements `LiveSTTMP3Sink`, a custom Discord audio sink that captures 48kHz stereo PCM, does silence compression, per-user track isolation, audio mixing, and optional real-time STT.
-- **[voice_stats.py](voice_stats.py)** — Analytics for the `/statistics` dashboard. The log only stores discrete join/switch/leave events, so this reconstructs *sessions* by pairing them per user (a `switch` closes the running session and opens a new one for the destination channel). Rankings group by `user_id`/`channel_id` and display the newest name, because both get renamed over time. Sessions are capped at `MAX_SESSION_SECONDS` so a missed `leave` cannot dominate a ranking.
+- **[voice_stats.py](voice_stats.py)** — Analytics for the statistics page. The log only stores discrete join/switch/leave events, so this reconstructs *sessions* by pairing them per user (a `switch` closes the running session and opens a new one for the destination channel). Rankings group by `user_id`/`channel_id` and display the newest name, because both get renamed over time. Sessions are capped at `MAX_SESSION_SECONDS` so a missed `leave` cannot dominate a ranking.
 - **[config_loader.py](config_loader.py)** — Centralized settings. Priority is **SQLite `bot_settings` table → environment variable (`.env`) → hardcoded default**, i.e. `get_setting(DB_KEY_X, os.environ.get('X', 'default'))`: once a value exists in the database, the `.env` entry no longer has any effect. Saving the settings page writes every field, so a single save pins all of them. Follow this pattern when adding a setting; `APP_TESTING_MODE` additionally persists the env value into the database on first read.
 - **[audio_cleanup_service.py](audio_cleanup_service.py)** — Deletes old recordings from `data/garmin-output/` and `data/aligned-recordings/` based on configurable retention hours. Runs every 6 hours as a background task.
-- **[health_check.py](health_check.py)** — External health monitor that checks container status, `/status` endpoint, and Discord connectivity, with automatic restart on failure.
+- **[health_check.py](health_check.py)** — External health monitor, meant to restart the container on failure. The variant in `docker-compose.health.yml` does not work as it stands: it polls `localhost:8080` inside its own container and the image has no Docker CLI.
 
 ### Data flow
 
@@ -122,34 +122,33 @@ Three tables, auto-created on startup:
 
 ### Background tasks (run inside the bot)
 
-- **`check_inactive_threads_task`** (every 24h) — 3-stage escalation for inactive support threads: 48h warning → 72h reminder → 96h auto-close
+- **`check_inactive_threads_task`** (every 24h) — 3-stage escalation for inactive support threads: 48h warning → 72h reminder → 96h auto-close. To test it by hand, temporarily shorten the `timedelta` values in the task to minutes; the forum needs a tag named like `CLOSED_TAG_NAME`
 - **`msg_purge_task`** (every 24h) — bulk-deletes messages older than configured threshold from JOIN_LOGS and BOT_LOGS channels (capped at 14 days due to Discord API limit)
 - **`periodic_cleanup_task`** (every 6h) — triggers `AudioCleanupService`
 
-### Web server (Flask on port 8080)
+### Web server (Flask)
 
-Key routes: `/` dashboard, `/view_join_logs`, `/statistics` (voice analytics, `?period=7d|30d|90d|365d|all`), `/garmin_recordings`, `/settings`, `/restart_bot`, `/status` (health JSON), `/cleanup/run`, `/garmin/start|stop|save|autojoin|stt_output`. Templates are in `templates/`.
+`main.py` serves the built React app at `/` and a JSON API below `/api/`.
 
-Templates have no external dependencies — no CDN scripts or fonts. Charts on `/statistics` are hand-rolled CSS bars and inline SVG so the dashboard works without internet access. The same rule holds for the new UI (below): everything is bundled by Vite. Besides offline use this avoids sending visitors' IPs to third parties (GDPR, cf. the Google Fonts ruling LG München I, 3 O 17493/20).
+- **API:** `/api/session` (user, groups, access flags, versions, testing mode), `/api/overview`, `/api/logs`, `/api/statistics` (`?period=7d|30d|90d|365d|all|custom`), `/api/recordings`, `/api/settings` (GET, POST JSON), `/api/restart` (POST). Older JSON endpoints outside `/api/`: `/garmin/start|stop|save|autojoin|stt_output`, `/cleanup/run`, `/cleanup/stats`, `/download_recording/<file>`, `/status` (health). `deny()` answers `/api/*` with a JSON 403 that carries the required and actual groups.
+- **`/api/settings` uses lowercase setting names as keys**, so the client posts the object back unchanged. `apply_settings()` writes every field: a missing key resets that setting to its default.
+- **Serving:** `web_ui()` returns files from `frontend/dist/` (hashed `assets/` are cached for a year) and falls back to `index.html` for client-side routes. Unknown paths below `SERVER_PREFIXES` are a 404 instead. Without a build it answers 503. The Dockerfile builds the frontend in a `node:22-slim` stage.
+- **Old addresses** (`/v2/*`, `/view_join_logs`, `/garmin_recordings`) redirect, see `LEGACY_PATHS`.
+- `templates/` only holds `forbidden.html`, shown when general access is denied. It has to stand alone because the frontend's files are blocked then, too.
 
-### New web UI (`frontend/`, served under `/v2/`)
+### Frontend (`frontend/`)
 
-The UI is being migrated from the Jinja templates to **React 19 + Blueprint 6** (Vite, TypeScript) with a "Palantir Gotham" look. Both UIs run side by side until the migration is finished: the old one links to `/v2/`, the new one has a "Classic UI" link back.
+React 19 + Blueprint 6 (Vite, TypeScript) with a "Palantir Gotham" look.
 
-- **No duplicated logic.** The Flask views and the `/api/*` endpoints are thin wrappers around the same helpers in `main.py`: `fetch_join_logs()`, `build_statistics()`, `list_recording_groups()`, `apply_settings()` / `current_settings()` / `find_vosk_models()`, `schedule_restart()`, `access_flags()`, `format_uptime()`. Change behaviour there, never in only one UI. The Garmin and cleanup endpoints already returned JSON and are used by both UIs unchanged.
-- **API:** `/api/session` (user, groups, access flags, versions, testing mode), `/api/overview`, `/api/logs`, `/api/statistics`, `/api/recordings`, `/api/settings` (GET, POST JSON), `/api/restart` (POST). They sit behind the same `before_request` / `require_group` checks; `deny()` answers `/api/*` with a JSON 403 that carries the required and actual groups.
-- **`/api/settings` uses the lowercase form field names as keys**, so the client posts the object back unchanged. `apply_settings()` writes every field, as the old form did: a missing key resets that setting to its default.
-- **Serving:** `/v2/<path>` returns files from `frontend/dist/` (hashed `assets/` are cached for a year) and falls back to `index.html` for client-side routes. Without a build it answers 503. The Dockerfile builds the frontend in a `node:22-slim` stage.
+- **Everything is bundled**, no CDN scripts or fonts: works offline and sends no visitor IPs to third parties (GDPR, cf. the Google Fonts ruling LG München I, 3 O 17493/20). Charts are hand-rolled CSS bars and inline SVG.
 - **Structure:** `src/components/ui.tsx` has the building blocks every page uses (Page, Panel, Kpi, KeyValueList, ErrorState, ...), `src/theme.css` the Gotham styling on top of Blueprint's dark theme (`--g-*` tokens map to Blueprint palette variables), `src/lib/` the API client, polling hook, session context and toaster. `pages/Dashboard.tsx` is the reference page.
-- **Discord IDs stay strings** in the API and the frontend — 64-bit snowflakes lose digits as JavaScript numbers.
+- **Discord IDs stay strings** in the API and the frontend: 64-bit snowflakes lose digits as JavaScript numbers.
 - **Use `PopoverNext`, not `Popover`.** Blueprint's legacy `Popover` renders at the top-left corner under React 19. Popovers inside `Table2` column headers don't receive clicks either, which is why the Join Logs filters sit in a toolbar.
-
-Frontend development:
 
 ```bash
 cd frontend && npm install
 npm run build            # type check + production build into dist/
-npm run dev              # Vite on :5173/v2/, proxies /api etc. to :9090
+npm run dev              # Vite on :5173, proxies /api etc. to :9090
 # web server only (no Discord login), against a COPY of data/ - saving settings writes to it:
 docker run --rm -p 9090:9090 -v "$(pwd)":/app -v /path/to/data-copy:/app/data -w /app --entrypoint python dc_voice_monitor scripts/dev_web.py
 ```
@@ -158,11 +157,11 @@ docker run --rm -p 9090:9090 -v "$(pwd)":/app -v /path/to/data-copy:/app/data -w
 
 The app has no login of its own — Authentik sits in front (SWAG/nginx forward auth) and injects `X-authentik-groups` / `X-authentik-username`. Authorization is enforced in `main.py`:
 
-- `enforce_general_access` (a `before_request` hook) gates every path against `cfg.ACCESS_GROUP` — this also covers `/` and `/statistics`, which have no group of their own
-- `@require_group('JOIN_LOGS_GROUP', …)` guards `/view_join_logs`
-- `@require_group('SETTINGS_GROUP', …)` guards `/settings`
-- `@require_group('BOT_CONTROL_GROUP', …)` guards `/restart_bot`, `/cleanup/run`
-- `@require_group('RECORDINGS_GROUP', …)` guards `/garmin_recordings`, `/download_recording/*`, `/garmin/*`
+- `enforce_general_access` (a `before_request` hook) gates every path against `cfg.ACCESS_GROUP` — this also covers the app itself and `/api/statistics`, which have no group of their own
+- `@require_group('JOIN_LOGS_GROUP', …)` guards `/api/logs`
+- `@require_group('SETTINGS_GROUP', …)` guards `/api/settings`
+- `@require_group('BOT_CONTROL_GROUP', …)` guards `/api/restart`, `/cleanup/run`
+- `@require_group('RECORDINGS_GROUP', …)` guards `/api/recordings`, `/download_recording/*`, `/garmin/*`
 
 `require_group` builds an async wrapper for `async def` views — a sync wrapper would leave the coroutine unawaited.
 
@@ -172,9 +171,9 @@ The five settings are configured at runtime under Settings → Access Control. R
 - **An empty group setting means that area is unrestricted** — that is the default, so deploying cannot lock anyone out.
 - **A request with no `X-authentik-groups` header is allowed through.** Only the proxy adds it, so this keeps direct/local access working. It also means the check is not a defence against anything that can already reach the container port.
 - **`/status` is exempt** (`ACCESS_EXEMPT_PATHS`) — the Docker healthcheck and `health_check.py` poll it without going through the proxy, so gating it would mark the container unhealthy.
-- Templates get `can_join_logs` / `can_settings` / `can_bot_control` / `can_recordings` from a context processor (the new UI from `/api/session`) to hide unusable controls. That is cosmetic; every protected route checks for itself.
+- The UI gets `can_join_logs` / `can_settings` / `can_bot_control` / `can_recordings` from `/api/session` to hide unusable controls. That is cosmetic; every protected route checks for itself.
 
-**Flask is installed without the `async` extra, so Flask views must be `def`, never `async def`** — an async view returns HTTP 500 for everyone. `/restart_bot` had this bug; it hands its coroutine to the bot's loop with `asyncio.run_coroutine_threadsafe` and needs no `await` of its own. Restarting relies on `restart: unless-stopped` in the compose file: the process exits 0 after `bot.close()`, and only that policy brings it back (`on-failure` would not). A `deploy.restart_policy` block silently overrides `restart:`, so there must be none; check the effective policy with `docker inspect --format '{{json .HostConfig.RestartPolicy}}' discord-tanga-bot`.
+**Flask is installed without the `async` extra, so Flask views must be `def`, never `async def`** — an async view returns HTTP 500 for everyone. `/api/restart` hands its coroutine to the bot's loop with `asyncio.run_coroutine_threadsafe` and needs no `await` of its own. Restarting relies on `restart: unless-stopped` in the compose file: the process exits 0 after `bot.close()`, and only that policy brings it back (`on-failure` would not). A `deploy.restart_policy` block silently overrides `restart:`, so there must be none; check the effective policy with `docker inspect --format '{{json .HostConfig.RestartPolicy}}' discord-tanga-bot`.
 
 ### Voice recording is currently disabled (DAVE)
 
@@ -208,4 +207,4 @@ Key env vars: `LOG_LEVEL`, `PORT` (default 8080), `STT_ENGINE`, `GARMIN_RECORDIN
 - `data/` must be volume-mounted to persist the database, logs, and recordings across restarts
 - System dependency `ffmpeg` is installed in the Dockerfile (required by pydub for MP3 output)
 - Dockerfile health check pings `/status` every 30s
-- The image is a two-stage build: `node:22-slim` builds `frontend/dist`, the Python stage copies it in. `.dockerignore` keeps `data/` out of the build context except `data/assets/images` and `data/assets/sounds`, which the image bundles.
+- The image is a two-stage build: `node:22-slim` builds `frontend/dist`, the Python stage copies it in. `data/` is not part of the image; the images for `/delete` and the sounds come from the mounted `data/assets/`.

@@ -1,117 +1,93 @@
 # discord-voice-channel-join-monitor
 
-**Version 2.1.0**
+A Discord bot that logs who joins, leaves and switches voice channels, and shows the result in a web dashboard. It also looks after a support forum and can record voice channels. Current version: 2.1.0, built on py-cord with an embedded Flask server and a React frontend.
 
-A Discord bot that logs voice channel activity, manages support forum threads, and exposes a web dashboard with voice statistics. Built on py-cord with an embedded Flask server.
+> Voice recording does not work at the moment because of Discord's DAVE encryption. See [Voice recording and DAVE](#voice-recording-and-dave). Logging and statistics are not affected.
 
-```bash
-git clone --branch master --single-branch https://github.com/ChuckNorris9939/discord-voice-channel-join-monitor.git
-docker compose up -d --build
-```
+## What it does
 
-## Features
+The bot writes every join, leave and channel switch to a SQLite database, together with the username, global display name and server nickname. From these events the dashboard works out how long each session lasted. It shows time per user and per channel, an AFK ranking, activity by hour and weekday, and the longest sessions, for a preset period or your own date range. The raw log is there too, with filters for each column.
 
-- **Voice activity logging** — every join, leave and channel switch is written to SQLite, including username, global display name and server nickname
-- **Voice statistics dashboard** — time spent per user and per channel, AFK ranking, activity by hour and weekday, session length distribution, longest sessions; selectable period including a custom date range
-- **Filterable join log** — Excel-style per-column filters with search, multi-select and a date range
-- **Support forum management** — inactive threads get a warning after 48 h, a reminder after 72 h and are closed automatically after 96 h
-- **Voice recording** with optional real-time speech-to-text (Google Cloud Speech or offline Vosk) — see the DAVE note below
-- **Automatic cleanup** of old recordings and of old messages in the log channels
-- **Role-based web UI access** via Authentik groups
+In the support forum, a thread without activity gets a warning after 48 hours and a reminder after 72. After 96 hours the bot closes it.
 
-## Requirements
+Recording saves one MP3 per user plus a mixed one. With speech-to-text enabled (Google Cloud Speech, or Vosk for offline use), saying "Okay Garmin, Video speichern" in the channel saves the recording.
 
-- Docker and Docker Compose (recommended), or Python 3.10+ with `ffmpeg` installed
-- A Discord bot token
+The bot also deletes old recordings, by default after 72 hours, and old messages in its log channels.
 
 ## Installation
 
+You need Docker with the Compose plugin and a Discord bot token. The bot uses the server members and message content intents, so enable both in the Discord developer portal.
+
 ```bash
+git clone https://github.com/ChuckNorris9939/discord-voice-channel-join-monitor.git
+cd discord-voice-channel-join-monitor
 cp env.example .env      # then fill in DISCORD_TOKEN
 docker compose up -d --build
 ```
 
-Without Docker:
+The dashboard is then at `http://localhost:8083`. It is only reachable from the machine itself, because the app has no login of its own.
+
+The database, logs and recordings are in `data/`, which is mounted into the container. The `/delete` command posts a random picture from `data/assets/images/`, so put at least one there if you want to use it.
+
+To run the bot without Docker you need Python 3.10 or newer, `ffmpeg` and Node.js 22:
 
 ```bash
+npm --prefix frontend ci && npm --prefix frontend run build
 pip install -r requirements.txt
 python main.py
 ```
 
-`data/` holds the database, logs and recordings and must be mounted as a volume so it survives a container rebuild.
+## Configuration
 
-### Configuration
-
-`DISCORD_TOKEN` is required. Everything else has a sensible default and can be changed at runtime under `/settings`.
-
-**Values saved in the web UI take precedence over `.env`.** Treat `.env` as the starting point for a fresh database — once a setting exists in the `bot_settings` table, the `.env` entry no longer has any effect. `DISCORD_TOKEN` and `PORT` are the exception; they are read from the environment only.
-
-Common variables:
+Only `DISCORD_TOKEN` is required. You can set everything else in `.env` or later on the settings page:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DISCORD_TOKEN` | — | required |
-| `PORT` | `8080` | web server port |
-| `LOG_LEVEL` | `INFO` | application log level |
-| `APP_TESTING_MODE` | `false` | redirects all bot messages to the testing channel |
+| `DISCORD_TOKEN` | none | bot token |
+| `PORT` | `8083` in `env.example` | web server port; `docker-compose.yml` expects 8083 |
+| `DISCORD_SERVER_ID` | none | your server |
+| `JOIN_LOGS_ID`, `BOT_LOGS_ID` | none | channels the bot posts its logs to |
+| `TECHSUPPORT_CHANNEL_ID` | none | forum channel to look after |
+| `AFK_CHANNEL_ID`, `HIDDEN_CHANNELS` | none | AFK channel, and channels to leave out |
+| `GARMIN_AUTO_JOIN_ENABLED` | `false` | join voice channels automatically |
+| `GARMIN_AUTO_JOIN_CHANNELS` | none | which ones, as comma-separated channel IDs |
 | `STT_ENGINE` | `google` | `google` or `vosk` |
-| `TEMP_DAVE_FIX` | `false` | join voice channels without recording, see below |
+| `APP_TESTING_MODE` | `false` | send all bot messages to the testing channel |
+| `TEMP_DAVE_FIX` | `false` | join voice channels without recording |
 
-## Web interface
+`env.example` lists the rest. Treat `.env` as the starting values for a new database: once you save the settings page, the stored values win and changes in `.env` no longer have an effect. `DISCORD_TOKEN`, `PORT` and `DISCORD_SERVER_ID` are always read from `.env`.
 
-Reachable on the configured port, by default `http://localhost:8080`:
+## Access control
 
-| Path | Contents |
-|---|---|
-| `/` | dashboard with status, uptime and version |
-| `/statistics` | voice statistics, `?period=7d\|30d\|90d\|365d\|all\|custom` |
-| `/view_join_logs` | full join/leave log with column filters |
-| `/garmin_recordings` | recordings, grouped by session |
-| `/settings` | all runtime settings |
-| `/status` | health check as JSON |
+To open the dashboard to others, put it behind a reverse proxy with [Authentik](https://goauthentik.io/) forward auth. The bot reads the user's groups from the `X-authentik-groups` header. Under Settings, Access Control, you can limit the dashboard as a whole, the join logs, the settings, the bot controls and the recordings to certain groups.
 
-### Access control
+A user needs one of the groups listed for an area. Groups do not include each other, so list your admin group everywhere it should have access. Areas without a group are open to everyone who gets past the proxy.
 
-The app has no login of its own. Authentik sits in front as a forward-auth proxy and passes the logged-in user's groups in `X-authentik-groups`. Under **Settings → Access Control** five areas can each be restricted to a list of groups: general access, join logs, settings, bot control and recordings.
-
-Holding **any one** of the listed groups grants access — Discord roles are flat, so an admin group has to be listed everywhere it should reach, general access included. An empty field leaves that area open, which is the default, so deploying cannot lock anyone out.
+Requests without the header are let through, which keeps local access working. Never publish the port directly. `docker-compose.override.example.yml` shows how to attach the bot to a proxy network instead.
 
 ## Slash commands
 
 | Command | Purpose |
 |---|---|
-| `/users` | list everyone currently in a visible voice channel |
-| `/viewlogs` | last join events (administrators only) |
-| `/close` | close a support thread |
+| `/users` | list everyone in a visible voice channel |
+| `/viewlogs` | show the last 10 join events (administrators only) |
+| `/close` | close the current support thread |
 | `/delete` | delete messages in the current channel |
-| `/garmin-start`, `/garmin-stop`, `/garmin-save` | control recording |
-| `/garmin-health`, `/garmin-autojoin` | recording status and auto-join |
+| `/garmin-start`, `/garmin-stop`, `/garmin-save` | control the recording |
+| `/garmin-health` | show the recording status |
+| `/garmin-autojoin` | show, enable or disable auto-join |
 
-A `!!` prefix is configured for text commands as well.
+## Voice recording and DAVE
 
-## Known limitation: voice recording and DAVE
+Since 2 March 2026 Discord requires its DAVE end-to-end encryption for voice. py-cord 2.8.1, the version used here, can send encrypted audio but not receive it. Starting a recording fails, and the bot drops out of the channel.
 
-Discord made its DAVE end-to-end encryption mandatory for voice on 2 March 2026. py-cord 2.8 implements DAVE for sending only — **voice reception is still unimplemented** ([py-cord #3139](https://github.com/Pycord-Development/pycord/issues/3139)), so `start_recording()` crashes and the bot drops out of the channel.
+Support for receiving was [merged into py-cord](https://github.com/Pycord-Development/pycord/pull/3159) on 7 December 2026 and is waiting for a release. Until then, turn on `TEMP_DAVE_FIX`. The bot then joins and stays in the channel without recording.
 
-Until that is fixed, set `TEMP_DAVE_FIX = true` (Settings → Garmin). The bot then joins voice channels and stays connected, but records nothing. Voice **logging** and all statistics are unaffected — they do not require the bot to be in the channel.
+## Development
 
-## Health checks
+[CLAUDE.md](CLAUDE.md) describes the architecture, the frontend setup and the rules for changes. It is written for coding agents but works for people too.
 
-```bash
-curl http://localhost:8080/status     # JSON status
-python health_check.py                # external monitor with automatic restart
-docker compose -f docker-compose.health.yml up -d
-```
-
-Details in [docs/HEALTH_CHECK.md](docs/HEALTH_CHECK.md).
-
-## Tests
-
-```bash
-python -m unittest tests.test_voice_stats tests.test_rules
-```
-
-`main.py` requires Python 3.10+, so any test importing it has to run inside the container. Mount a scratch directory over `data/` so the tests stay away from the live database:
+`main.py` writes to `data/` as soon as it is imported, so mount a scratch directory over it when you run the tests:
 
 ```bash
 docker run --rm -v "$(pwd)":/app -v /some/scratch/dir:/app/data -w /app \
@@ -119,11 +95,4 @@ docker run --rm -v "$(pwd)":/app -v /some/scratch/dir:/app/data -w /app \
   -m unittest tests.test_main tests.test_api tests.test_voice_stats tests.test_rules
 ```
 
-## Further documentation
-
-- [CLAUDE.md](CLAUDE.md) — architecture and the pitfalls worth knowing before changing anything
-- [docs/AUDIO_CLEANUP_IMPLEMENTATION.md](docs/AUDIO_CLEANUP_IMPLEMENTATION.md) — retention logic for recordings
-- [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) — manual test procedure for thread inactivity monitoring
-- [docs/HEALTH_CHECK.md](docs/HEALTH_CHECK.md) — health monitoring setup
-
-Never commit `.env` — it contains the bot token.
+GitHub Actions runs the same tests on every push.
