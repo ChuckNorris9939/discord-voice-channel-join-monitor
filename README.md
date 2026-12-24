@@ -2,6 +2,8 @@
 
 A Discord bot that posts a message when someone joins or leaves a voice channel, logs every join, leave and switch, and shows the result in a web dashboard. It also looks after a support forum and can record voice channels. Current version: 2.1.0, built on py-cord with an embedded Flask server and a React frontend.
 
+![Statistics page with rankings of users and channels, activity by weekday and session lengths](docs/images/statistics.png)
+
 > Voice recording does not work at the moment because of Discord's DAVE encryption. See [Voice recording and DAVE](#voice-recording-and-dave). Logging and statistics are not affected.
 
 ## What it does
@@ -15,6 +17,18 @@ In the support forum, a thread without activity gets a warning after 48 hours an
 Recording saves one MP3 per user plus a mixed one. With speech-to-text enabled (Google Cloud Speech, or Vosk for offline use), saying "Okay Garmin, Video speichern" in the channel saves the recording.
 
 The bot also deletes old recordings, by default after 72 hours, and old messages in its log channels.
+
+## Screenshots
+
+All names and numbers in the screenshots are made up.
+
+The overview shows the bot's status, the recorder controls and the storage used:
+
+![Overview page with bot status, recorder controls and storage](docs/images/overview.png)
+
+The join logs can be searched and filtered by column:
+
+![Join logs page with a table of join, leave and switch events](docs/images/logs.png)
 
 ## Installation
 
