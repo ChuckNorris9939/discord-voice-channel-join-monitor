@@ -127,7 +127,7 @@ BOT_START_TIME = time.time()
 AUTHENTIK_GROUPS_HEADER = 'X-authentik-groups'
 AUTHENTIK_USER_HEADER = 'X-authentik-username'
 
-# Never gated: Docker's HEALTHCHECK and health_check.py poll this, and they do
+# Never gated: Docker's HEALTHCHECK polls this and does
 # not go through the proxy, so protecting it would report the bot as unhealthy.
 ACCESS_EXEMPT_PATHS = {'/status'}
 

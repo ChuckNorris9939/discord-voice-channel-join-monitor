@@ -59,9 +59,6 @@ docker compose up -d
 # Docker (with build)
 docker compose up --build -d
 
-# Docker with health monitoring
-docker compose -f docker-compose.health.yml up -d
-
 # Build Docker image
 docker build . -t dc_voice_monitor
 # or
@@ -89,9 +86,7 @@ The py-cord migration dropped `discord-ext-voice-recv` and with it `AlignedPerUs
 ### Health checks
 
 ```bash
-python health_check.py
-./health_check.sh
-curl http://localhost:8080/status
+curl http://localhost:8083/status   # inside the container, or on the host if the port is published
 ```
 
 ## Architecture
@@ -103,7 +98,6 @@ curl http://localhost:8080/status
 - **[voice_stats.py](voice_stats.py)** — Analytics for the statistics page. The log only stores discrete join/switch/leave events, so this reconstructs *sessions* by pairing them per user (a `switch` closes the running session and opens a new one for the destination channel). Rankings group by `user_id`/`channel_id` and display the newest name, because both get renamed over time. Sessions are capped at `MAX_SESSION_SECONDS` so a missed `leave` cannot dominate a ranking.
 - **[config_loader.py](config_loader.py)** — Centralized settings. Priority is **SQLite `bot_settings` table → environment variable (`.env`) → hardcoded default**, i.e. `get_setting(DB_KEY_X, os.environ.get('X', 'default'))`: once a value exists in the database, the `.env` entry no longer has any effect. Saving the settings page writes every field, so a single save pins all of them. Follow this pattern when adding a setting; `APP_TESTING_MODE` additionally persists the env value into the database on first read.
 - **[audio_cleanup_service.py](audio_cleanup_service.py)** — Deletes old recordings from `data/garmin-output/` and `data/aligned-recordings/` based on configurable retention hours. Runs every 6 hours as a background task.
-- **[health_check.py](health_check.py)** — External health monitor, meant to restart the container on failure. The variant in `docker-compose.health.yml` does not work as it stands: it polls `localhost:8080` inside its own container and the image has no Docker CLI.
 
 ### Data flow
 
@@ -170,7 +164,7 @@ The five settings are configured at runtime under Settings → Access Control. R
 - **Each setting holds a comma-separated list of groups, and holding any one of them grants access.** Discord roles are flat, not hierarchical — a user in `discord_Administrator` is normally *not* also in `discord_User+` — so every group that should reach an area must be listed there, including admins under general access.
 - **An empty group setting means that area is unrestricted** — that is the default, so deploying cannot lock anyone out.
 - **A request with no `X-authentik-groups` header is allowed through.** Only the proxy adds it, so this keeps direct/local access working. It also means the check is not a defence against anything that can already reach the container port.
-- **`/status` is exempt** (`ACCESS_EXEMPT_PATHS`) — the Docker healthcheck and `health_check.py` poll it without going through the proxy, so gating it would mark the container unhealthy.
+- **`/status` is exempt** (`ACCESS_EXEMPT_PATHS`) — the Docker healthcheck polls it without going through the proxy, so gating it would mark the container unhealthy.
 - The UI gets `can_join_logs` / `can_settings` / `can_bot_control` / `can_recordings` from `/api/session` to hide unusable controls. That is cosmetic; every protected route checks for itself.
 
 **Flask is installed without the `async` extra, so Flask views must be `def`, never `async def`** — an async view returns HTTP 500 for everyone. `/api/restart` hands its coroutine to the bot's loop with `asyncio.run_coroutine_threadsafe` and needs no `await` of its own. Restarting relies on `restart: unless-stopped` in the compose file: the process exits 0 after `bot.close()`, and only that policy brings it back (`on-failure` would not). A `deploy.restart_policy` block silently overrides `restart:`, so there must be none; check the effective policy with `docker inspect --format '{{json .HostConfig.RestartPolicy}}' discord-tanga-bot`.

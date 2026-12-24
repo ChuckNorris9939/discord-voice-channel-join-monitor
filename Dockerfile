@@ -33,10 +33,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy Python source files
 COPY *.py .
 
-# Copy health check script and make it executable
-COPY health_check.sh .
-RUN chmod +x health_check.sh
-
 # The access denied page, everything else is in the frontend
 COPY templates/ templates/
 
