@@ -371,8 +371,7 @@ body {
 
 @media (max-width: 1000px) {
   .g-brand-sub,
-  .g-nav-version,
-  .g-nav-classic .bp6-button-text {
+  .g-nav-version {
     display: none;
   }
 }

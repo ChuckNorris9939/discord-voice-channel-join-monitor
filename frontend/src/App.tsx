@@ -20,7 +20,7 @@ export function App() {
 
   return (
     <SessionContext.Provider value={session.data}>
-      <BrowserRouter basename="/v2">
+      <BrowserRouter>
         <AppShell>
           <Routes>
             <Route path="/" element={<Dashboard />} />

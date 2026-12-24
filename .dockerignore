@@ -11,9 +11,5 @@ LICENSE
 frontend/node_modules
 frontend/dist
 
-# Runtime data is mounted as a volume; only the bundled assets go into the image
-data/*
-!data/assets
-data/assets/*
-!data/assets/images
-!data/assets/sounds
+# Runtime data is mounted as a volume
+data

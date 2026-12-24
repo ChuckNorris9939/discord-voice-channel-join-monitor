@@ -110,9 +110,9 @@ logger = logging.getLogger("discord_bot") # Spezifischer Name für den Bot-Logge
 
 # --------- Flask-Server für Health Checks ---------
 from waitress import serve
-from flask import Flask, render_template, url_for, request, send_from_directory, redirect # Ensure request is imported
+from flask import Flask, render_template, request, send_from_directory, redirect
 import time
-app = Flask(__name__, template_folder='templates')
+app = Flask(__name__, template_folder='templates', static_folder=None)
 
 # Track bot startup time for uptime calculation
 BOT_START_TIME = time.time()
@@ -176,7 +176,7 @@ def deny(area, required_setting):
         f"Access denied to {request.path} for user '{request_username() or 'unknown'}' "
         f"(needs one of {allowed}, has {request_groups()})"
     )
-    # The new UI fetches /api/* and has to read the reason, not an HTML page.
+    # The UI fetches /api/* and has to read the reason, not an HTML page.
     if request.path.startswith('/api/'):
         return {"success": False, "error": "forbidden", "area": area,
                 "allowed_groups": allowed, "user_groups": request_groups() or [],
@@ -221,20 +221,14 @@ def enforce_general_access():
 
 
 def access_flags():
-    """Which areas the current user may use. Shared by the Jinja templates and
-    /api/session; cosmetic only - every protected route checks for itself."""
+    """Which areas the current user may use, for /api/session. Cosmetic only -
+    every protected route checks for itself."""
     return {
         'can_join_logs': has_access(getattr(cfg, 'JOIN_LOGS_GROUP', '')),
         'can_settings': has_access(getattr(cfg, 'SETTINGS_GROUP', '')),
         'can_bot_control': has_access(getattr(cfg, 'BOT_CONTROL_GROUP', '')),
         'can_recordings': has_access(getattr(cfg, 'RECORDINGS_GROUP', '')),
     }
-
-
-@app.context_processor
-def inject_access_flags():
-    """So templates can hide controls the user cannot use."""
-    return {**access_flags(), 'auth_username': request_username()}
 
 
 def format_uptime():
@@ -247,21 +241,12 @@ def format_uptime():
         return f"{uptime_seconds // 3600}h"
     return f"{uptime_seconds // 86400}d"
 
-@app.route("/")
-def home():
-    return render_template('home.html',
-                         app_testing_mode=TESTING,
-                         bot_version=BOT_VERSION,
-                         pycord_version=discord.__version__,
-                         uptime=format_uptime(),
-                         status_data=get_status_data())
-
 # Filtering happens in the browser, so the whole log is shipped to the page.
 # This caps how much, to keep the payload sane as the table grows.
 MAX_LOG_ROWS = 25000
 
 def fetch_join_logs():
-    """Newest MAX_LOG_ROWS voice events, shared by /view_join_logs and /api/logs."""
+    """Newest MAX_LOG_ROWS voice events, for /api/logs."""
     conn = None
     logs = []
     truncated = False
@@ -325,14 +310,8 @@ def fetch_join_logs():
     return {'logs': logs, 'total_rows': total_rows, 'truncated': truncated,
             'max_rows': MAX_LOG_ROWS, 'error': error}
 
-@app.route('/view_join_logs')
-@require_group('JOIN_LOGS_GROUP', 'Join Logs')
-def view_join_logs_page():
-    return render_template('view_logs.html', **fetch_join_logs())
-
 def build_statistics():
-    """Statistics for the period in the query string, shared by /statistics and
-    /api/statistics. Returns (stats, error)."""
+    """Statistics for the period in the query string. Returns (stats, error)."""
     import voice_stats
 
     period = request.args.get('period', voice_stats.DEFAULT_PERIOD)
@@ -356,14 +335,9 @@ def build_statistics():
         logger.error(f"Failed to build voice statistics: {e}", exc_info=True)
     return stats, error
 
-@app.route('/statistics')
-def statistics_page():
-    stats, error = build_statistics()
-    return render_template('statistics.html', stats=stats, error=error)
-
 def list_recording_groups():
     """MP3s in the Garmin output dir, grouped per recording session (mixed track
-    plus per-user tracks). Shared by /garmin_recordings and /api/recordings."""
+    plus per-user tracks)."""
     recordings = []
     # Use absolute path to ensure directory is found regardless of working directory
     output_dir = Path(GARMIN_OUTPUT_DIR)
@@ -435,11 +409,6 @@ def list_recording_groups():
     
     return recordings
 
-@app.route('/garmin_recordings')
-@require_group('RECORDINGS_GROUP', 'Garmin Recordings')
-def garmin_recordings_page():
-    return render_template('garmin_recordings.html', recordings=list_recording_groups())
-
 @app.route('/download_recording/<filename>')
 @require_group('RECORDINGS_GROUP', 'Garmin Recordings')
 def download_recording(filename):
@@ -460,10 +429,9 @@ def download_recording(filename):
 def apply_settings(values):
     """Persist a full set of settings and reload them.
 
-    values is anything with .get() - request.form for the old page, the JSON body
-    for /api/settings. Keys are the lowercase form field names. Every field is
-    written, as the settings page always did, so a missing key falls back to its
-    default rather than keeping the previous value. Raises on failure.
+    values is the JSON body of /api/settings, keyed by the lowercase setting
+    names. Every field is written, so a missing key falls back to its default
+    rather than keeping the previous value. Raises on failure.
     """
     def get(key, default):
         value = values.get(key)
@@ -581,8 +549,7 @@ def find_vosk_models():
 
 
 def current_settings():
-    """Current values keyed like the settings page expects (uppercase). The
-    editable ones lower-case to their form field name."""
+    """Current values, keyed by uppercase setting name."""
     current_settings_display = {}
 
     token_env = os.environ.get('DISCORD_TOKEN', '')
@@ -634,34 +601,8 @@ def current_settings():
     return current_settings_display
 
 
-# Keys of current_settings() that are not form fields and never get saved.
+# Keys of current_settings() that are not editable and never get saved.
 READ_ONLY_SETTING_KEYS = {'DISCORD_TOKEN_DISPLAY', 'DETECTED_GROUPS', 'DETECTED_USER'}
-
-
-@app.route('/settings', methods=['GET', 'POST'])
-@require_group('SETTINGS_GROUP', 'Bot Settings')
-def settings_route():
-    message = None
-    error = None
-
-    # Feedback after /restart_bot redirected back here.
-    restart_state = request.args.get('restart')
-    if restart_state == 'started':
-        message = "🔄 Restart initiated — the bot is shutting down and will come back up shortly."
-    elif restart_state == 'failed':
-        error = "Restart failed: the bot's event loop was not available. Check the logs."
-
-    if request.method == 'POST':
-        logger.info("Settings page: POST request received.")
-        try:
-            apply_settings(request.form)
-            message = SETTINGS_SAVED_MESSAGE
-        except Exception as e:
-            logger.error(f"Error saving settings: {e}", exc_info=True)
-            error = f"Error saving settings: {e}"
-
-    return render_template('settings.html', current_settings=current_settings(),
-                           message=message, error=error, vosk_models=find_vosk_models())
 
 
 def schedule_restart():
@@ -686,15 +627,9 @@ def schedule_restart():
         logger.error(f"Failed to schedule graceful_shutdown: {e}", exc_info=True)
         return False
 
-@app.route('/restart_bot', methods=['POST'])
-@require_group('BOT_CONTROL_GROUP', 'Bot Restart')
-def restart_bot_route():
-    state = 'started' if schedule_restart() else 'failed'
-    return redirect(url_for('settings_route', restart=state))
-
 # Garmin Control API Routes
 def get_status_data():
-    """Get dynamic status data for the home page"""
+    """Get dynamic status data for the overview page"""
     try:
         # Get voice events count
         conn = sqlite3.connect(DATABASE_PATH)
@@ -1012,14 +947,11 @@ def cleanup_stats_route():
         logger.error(f"Error in cleanup_stats_route: {e}", exc_info=True)
         return {"success": False, "error": str(e)}
 
-# --------- JSON API for the new UI (/v2) ---------
-# Thin wrappers around the same helpers the Jinja pages use, so both UIs share
-# one implementation while the old one is still around. Garmin control and
-# cleanup already speak JSON and are used by the new UI as they are.
+# --------- JSON API for the web UI ---------
 
 @app.route('/api/session')
 def api_session():
-    """Who is looking, and what they may use - drives navigation in the new UI."""
+    """Who is looking, and what they may use - drives navigation in the UI."""
     return {
         "success": True,
         "username": request_username(),
@@ -1074,7 +1006,7 @@ def settings_payload():
     current = current_settings()
     return {
         "success": True,
-        # Lowercase form field names, so the client can post them back unchanged.
+        # Lowercase names, so the client can post them back unchanged.
         "values": {key.lower(): value for key, value in current.items()
                    if key not in READ_ONLY_SETTING_KEYS},
         "token_display": current['DISCORD_TOKEN_DISPLAY'],
@@ -1103,22 +1035,33 @@ def api_restart():
         return {"success": True, "message": "Restart initiated - the bot is shutting down and will come back up shortly."}
     return {"success": False, "error": "Restart failed: the bot's event loop was not available. Check the logs."}, 500
 
-# The built React app (frontend/dist). Every unknown path below /v2/ gets
-# index.html so client-side routes survive a reload.
+# --------- Web UI ---------
+# The built React app (frontend/dist). Its client-side routes (/logs, /settings,
+# ...) get index.html, so they survive a reload.
 FRONTEND_DIST_DIR = os.path.join(SCRIPT_DIR, "frontend", "dist")
 
-@app.route('/v2')
-@app.route('/v2/')
-@app.route('/v2/<path:path>')
-def new_ui(path=''):
+# Below these only real endpoints exist. An unknown path there is a 404, not the app.
+SERVER_PREFIXES = ('api/', 'garmin/', 'cleanup/', 'download_recording/', 'assets/')
+
+# Bookmarks from the removed classic UI, and from when this UI lived under /v2.
+LEGACY_PATHS = {'view_join_logs': '/logs', 'garmin_recordings': '/recordings', 'v2': '/'}
+
+@app.route('/')
+@app.route('/<path:path>')
+def web_ui(path=''):
+    if path.rstrip('/') in LEGACY_PATHS or path.startswith('v2/'):
+        # The leading slashes are stripped so this can only redirect within the app.
+        target = LEGACY_PATHS.get(path.rstrip('/')) or '/' + path[len('v2/'):].lstrip('/\\')
+        query = request.query_string.decode()
+        return redirect(target + ('?' + query if query else ''))
     if not os.path.isfile(os.path.join(FRONTEND_DIST_DIR, 'index.html')):
-        return "The new UI has not been built. Run 'npm run build' in frontend/.", 503
+        return "The web UI has not been built. Run 'npm run build' in frontend/.", 503
     if path and os.path.isfile(os.path.join(FRONTEND_DIST_DIR, path)):
         # Vite puts a content hash in every asset name, so they can be cached for good.
         max_age = 31536000 if path.startswith('assets/') else 0
         return send_from_directory(FRONTEND_DIST_DIR, path, max_age=max_age)
-    if path.startswith('assets/'):
-        return "Not found", 404
+    if path.startswith(SERVER_PREFIXES):
+        return {"success": False, "error": "Not found"}, 404
     response = send_from_directory(FRONTEND_DIST_DIR, 'index.html', max_age=0)
     response.headers['Cache-Control'] = 'no-cache'
     return response

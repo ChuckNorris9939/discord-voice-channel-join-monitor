@@ -8,7 +8,7 @@ data/, never at the live one - saving settings here writes to that database.
         -w /app --entrypoint python dc_voice_monitor scripts/dev_web.py
 
 Then `npm run dev` in frontend/ (proxies /api to port 9090), or build the
-frontend and open http://localhost:9090/v2/.
+frontend and open http://localhost:9090/.
 """
 import os
 import sys

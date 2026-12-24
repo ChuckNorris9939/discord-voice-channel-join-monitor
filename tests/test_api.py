@@ -1,4 +1,4 @@
-"""Tests for the JSON API behind the new UI (/api/*, /v2).
+"""Tests for the web server: the JSON API and the serving of the React app.
 
 Needs Python 3.10+ like test_main, so run it in the container:
     docker run --rm -v "$(pwd)":/app -v /some/scratch/dir:/app/data -w /app --entrypoint python dc_voice_monitor -m unittest tests.test_api
@@ -79,10 +79,13 @@ class TestSessionAndAccess(ApiTestCase):
         self.assertEqual(data['allowed_groups'], ['discord_Administrator'])
 
     def test_forbidden_page_stays_html(self):
-        cfg.JOIN_LOGS_GROUP = 'discord_Administrator'
-        response = self.client.get('/view_join_logs', headers={GROUPS: 'discord_User+'})
+        cfg.ACCESS_GROUP = 'discord_Administrator'
+        response = self.client.get('/settings', headers={GROUPS: '<b>User</b>', main.AUTHENTIK_USER_HEADER: 'bob'})
         self.assertEqual(response.status_code, 403)
         self.assertIn('text/html', response.content_type)
+        page = response.get_data(as_text=True)
+        self.assertIn('discord_Administrator', page)
+        self.assertNotIn('<b>User</b>', page)
 
     def test_general_access_gates_api(self):
         cfg.ACCESS_GROUP = 'discord_Member'
@@ -96,14 +99,10 @@ class TestRouteRules(ApiTestCase):
 
     # A new route has to be added to one of these two, so its access is a decision.
     PROTECTED = {
-        '/view_join_logs': 'JOIN_LOGS_GROUP',
         '/api/logs': 'JOIN_LOGS_GROUP',
-        '/settings': 'SETTINGS_GROUP',
         '/api/settings': 'SETTINGS_GROUP',
-        '/restart_bot': 'BOT_CONTROL_GROUP',
         '/api/restart': 'BOT_CONTROL_GROUP',
         '/cleanup/run': 'BOT_CONTROL_GROUP',
-        '/garmin_recordings': 'RECORDINGS_GROUP',
         '/api/recordings': 'RECORDINGS_GROUP',
         '/download_recording/<filename>': 'RECORDINGS_GROUP',
         '/garmin/start': 'RECORDINGS_GROUP',
@@ -113,8 +112,7 @@ class TestRouteRules(ApiTestCase):
         '/garmin/stt_output': 'RECORDINGS_GROUP',
     }
     # Only behind the general access group.
-    GENERAL = {'/', '/statistics', '/cleanup/stats', '/api/session', '/api/overview', '/api/statistics',
-               '/v2', '/v2/', '/v2/<path:path>', '/static/<path:filename>'}
+    GENERAL = {'/', '/<path:path>', '/cleanup/stats', '/api/session', '/api/overview', '/api/statistics'}
     EXEMPT = {'/status'}
 
     def requests(self, rules):
@@ -217,15 +215,10 @@ class TestSettings(ApiTestCase):
         self.assertEqual(saved['values']['temp_dave_fix'], 'true')
         self.assertIn('message', saved)
 
-    def test_old_form_and_api_store_the_same(self):
+    def test_empty_channel_id_is_stored_as_none(self):
         values = self.client.get('/api/settings').get_json()['values']
         values['join_logs_id'] = ''
-        values['purge_older_than_days'] = '3'
-        self.client.post('/settings', data=values)
-        via_form = self.client.get('/api/settings').get_json()['values']
         self.client.post('/api/settings', json=values)
-        via_api = self.client.get('/api/settings').get_json()['values']
-        self.assertEqual(via_form, via_api)
         self.assertEqual(cfg.get_setting(cfg.DB_KEY_JOIN_LOGS_ID), 'None')
 
     def test_restart_without_loop_fails_cleanly(self):
@@ -235,7 +228,7 @@ class TestSettings(ApiTestCase):
         self.assertFalse(response.get_json()['success'])
 
 
-class TestNewUiServing(ApiTestCase):
+class TestUiServing(ApiTestCase):
 
     def test_spa_fallback_and_assets(self):
         with tempfile.TemporaryDirectory() as dist:
@@ -245,9 +238,9 @@ class TestNewUiServing(ApiTestCase):
             with open(os.path.join(dist, 'assets', 'app-abc.js'), 'w') as f:
                 f.write('console.log(1)')
             with patch.object(main, 'FRONTEND_DIST_DIR', dist):
-                page = self.client.get('/v2/statistics')
-                asset = self.client.get('/v2/assets/app-abc.js')
-                missing = self.client.get('/v2/assets/gone.js')
+                page = self.client.get('/statistics')
+                asset = self.client.get('/assets/app-abc.js')
+                missing = self.client.get('/assets/gone.js')
                 page_body, asset_body = page.get_data(as_text=True), asset.get_data(as_text=True)
                 page.close(); asset.close(); missing.close()
         self.assertEqual(page.status_code, 200)
@@ -256,9 +249,26 @@ class TestNewUiServing(ApiTestCase):
         self.assertIn('console.log', asset_body)
         self.assertEqual(missing.status_code, 404)
 
+    def test_unknown_endpoint_is_not_the_app(self):
+        for path in ('/api/nope', '/garmin/start', '/download_recording/a/b'):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as dist:
+                open(os.path.join(dist, 'index.html'), 'w').close()
+                with patch.object(main, 'FRONTEND_DIST_DIR', dist):
+                    self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_old_addresses_redirect(self):
+        for old, new in (('/v2', '/'), ('/v2/', '/'), ('/v2/logs', '/logs'),
+                         ('/v2/statistics?period=7d', '/statistics?period=7d'),
+                         ('/view_join_logs', '/logs'), ('/garmin_recordings', '/recordings'),
+                         ('/v2/%2F%2Fevil.example', '/evil.example'), ('/v2/%5C%5Cevil.example', '/evil.example')):
+            with self.subTest(old=old):
+                response = self.client.get(old)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers['Location'], new)
+
     def test_unbuilt_frontend(self):
         with tempfile.TemporaryDirectory() as dist, patch.object(main, 'FRONTEND_DIST_DIR', dist):
-            self.assertEqual(self.client.get('/v2/').status_code, 503)
+            self.assertEqual(self.client.get('/').status_code, 503)
 
 
 if __name__ == '__main__':

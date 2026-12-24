@@ -1,6 +1,6 @@
 import { Alert, Button, Callout, FormGroup, HTMLSelect, InputGroup, Intent, Switch, Tag } from "@blueprintjs/core";
 import type { IconName } from "@blueprintjs/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ErrorState, LoadingState, Page, Panel } from "../components/ui";
 import { apiGet, apiPost } from "../lib/api";
@@ -373,7 +373,6 @@ export function Settings() {
   const [restarting, setRestarting] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
-  const leavingRef = useRef(false);
   // Extra metadata comes from the last response (also after a save).
   const [meta, setMeta] = useState<SettingsResponse>();
 
@@ -399,7 +398,6 @@ export function Settings() {
   useEffect(() => {
     if (!dirty) return;
     const handler = (e: BeforeUnloadEvent) => {
-      if (leavingRef.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -580,14 +578,7 @@ export function Settings() {
           const to = leaveTo!;
           setLeaveTo(null);
           setDraft(saved);
-          if (to === "/v2" || to.startsWith("/v2/")) {
-            navigate(to.replace(/^\/v2/, "") || "/");
-          } else {
-            // Outside the app, e.g. "Classic UI": a full page load, without
-            // the beforeunload prompt asking the same question again.
-            leavingRef.current = true;
-            window.location.assign(to);
-          }
+          navigate(to);
         }}
         onCancel={() => setLeaveTo(null)}
       >

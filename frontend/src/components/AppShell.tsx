@@ -92,10 +92,6 @@ export function AppShell(props: { children: ReactNode }) {
         </Navbar.Group>
         <Navbar.Group align={Alignment.END}>
           <span className="g-meta g-nav-version" style={{ marginRight: 8 }}>v{session.bot_version}</span>
-          <a href="/" className={`${Classes.BUTTON} ${Classes.MINIMAL} g-nav-classic`} title="Back to the old interface">
-            <Icon icon="history" />
-            <span className={Classes.BUTTON_TEXT}>Classic UI</span>
-          </a>
           <UserMenu />
         </Navbar.Group>
       </Navbar>

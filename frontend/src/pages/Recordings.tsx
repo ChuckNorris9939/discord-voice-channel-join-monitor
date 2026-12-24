@@ -9,7 +9,7 @@ interface RecordingsResponse {
   groups: RecordingGroup[];
 }
 
-/** Served by the Flask root, not under /v2. The filename is user-visible data, so it is encoded. */
+/** The filename is user-visible data, so it is encoded. */
 function downloadUrl(filename: string): string {
   return `/download_recording/${encodeURIComponent(filename)}`;
 }
