@@ -1,10 +1,12 @@
 # discord-voice-channel-join-monitor
 
-A Discord bot that logs who joins, leaves and switches voice channels, and shows the result in a web dashboard. It also looks after a support forum and can record voice channels. Current version: 2.1.0, built on py-cord with an embedded Flask server and a React frontend.
+A Discord bot that posts a message when someone joins or leaves a voice channel, logs every join, leave and switch, and shows the result in a web dashboard. It also looks after a support forum and can record voice channels. Current version: 2.1.0, built on py-cord with an embedded Flask server and a React frontend.
 
 > Voice recording does not work at the moment because of Discord's DAVE encryption. See [Voice recording and DAVE](#voice-recording-and-dave). Logging and statistics are not affected.
 
 ## What it does
+
+When someone joins or leaves a voice channel, the bot posts a message with their name and the channel to a text channel you choose (`JOIN_LOGS_ID`). A few minutes after activity it also posts a summary of who is in voice at that point. The delay is 7 minutes by default, and you can change it or turn the summary off on the settings page. Switches between channels are logged but not announced, and channels in `HIDDEN_CHANNELS` are left out of both. The messages are in German.
 
 The bot writes every join, leave and channel switch to a SQLite database, together with the username, global display name and server nickname. From these events the dashboard works out how long each session lasted. It shows time per user and per channel, an AFK ranking, activity by hour and weekday, and the longest sessions, for a preset period or your own date range. The raw log is there too, with filters for each column.
 
@@ -46,7 +48,8 @@ Only `DISCORD_TOKEN` is required. You can set everything else in `.env` or later
 | `DISCORD_TOKEN` | none | bot token |
 | `PORT` | `8083` in `env.example` | web server port; `docker-compose.yml` expects 8083 |
 | `DISCORD_SERVER_ID` | none | your server |
-| `JOIN_LOGS_ID`, `BOT_LOGS_ID` | none | channels the bot posts its logs to |
+| `JOIN_LOGS_ID` | none | text channel for the join and leave messages |
+| `BOT_LOGS_ID` | none | text channel for the bot's own status messages and errors |
 | `TECHSUPPORT_CHANNEL_ID` | none | forum channel to look after |
 | `AFK_CHANNEL_ID`, `HIDDEN_CHANNELS` | none | AFK channel, and channels to leave out |
 | `GARMIN_AUTO_JOIN_ENABLED` | `false` | join voice channels automatically |
